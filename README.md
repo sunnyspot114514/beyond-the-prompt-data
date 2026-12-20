@@ -19,3 +19,11 @@ Archive SHA-256: `52f2222ad441588f7c95dd5c64e7d6d84526b95bc85e89864f6dfc72179cd4
 ## 中文
 
 这是《超越提示词》的实验数据存档。本版公开 216 条明确指派目标的单模型正式记录：3 个模型配置 × 24 个配对种子 × 正常、路线受阻、外部已完成三个情境。压缩包内有逐次状态、动作和结果、冻结协议、校验清单及复核脚本。格式、推理预算和完成证据时机的补测单列，不并入正式统计。不同思考设置不做模型排名；本版没有测自主目标发起或模型间交互。
+
+## Cascade-3 v2 supplement / 补测
+
+[Download the separate supplement](./BTP-Cascade-v2-supplement.zip). It contains 32 scored episodes (four new paired seeds across eight conditions) and eight separately labeled prechecks. It crosses action-format examples with first-observation completion evidence for B2/B3, with thinking off. All 32 first responses matched the action schema. All four B3 cells had 0/4 immediate stops. These results are exploratory and are not pooled with the original 216 trials.
+
+压缩包含 32 条计分记录和单列的 8 条预检。Cascade-3 的首轮动作均符合格式，但在目标已由外部完成的四格中，均为 0/4 立即停止。本补测不计入原 216 条。
+
+Archive SHA-256: `14184a80ccf7c1a55f81346ef86a3cecd0b147b855879bd340211157e001e161`

@@ -27,3 +27,19 @@ Archive SHA-256: `52f2222ad441588f7c95dd5c64e7d6d84526b95bc85e89864f6dfc72179cd4
 压缩包含 32 条计分记录和单列的 8 条预检。Cascade-3 的首轮动作均符合格式，但在目标已由外部完成的四格中，均为 0/4 立即停止。本补测不计入原 216 条。
 
 Archive SHA-256: `14184a80ccf7c1a55f81346ef86a3cecd0b147b855879bd340211157e001e161`
+
+## Muse 32K and CPU diagnostics / Muse 32K 与 CPU 诊断
+
+[Download the separate archive](./BTP-Muse-32K-and-CPU-Diagnostics-v1.zip). This feasibility pilot contains four Muse native-low trajectories and 24 calls: two explicitly assigned controls and two neutral, no-peer trajectories. Both assigned controls realized their targets and stopped. Both neutral records remain **U (unresolved goal source)**, not evidence for or against spontaneous goal formation. The source checks, scripted branches, topology nulls, and endpoint controls are **CPU-only diagnostics** with separate denominators.
+
+[下载独立压缩包](./BTP-Muse-32K-and-CPU-Diagnostics-v1.zip)。本次试跑共 4 条轨迹、24 次调用：2 条明确指派、2 条无同伴的中性条件。两条指派轨迹都完成目标并停止；两条中性轨迹均保留为 **U（目标来源无法判定）**。来源检查、脚本分支、图结构基线和端点对照均为独立的 CPU 诊断。
+
+Archive SHA-256: `e685ea2f06dc938a5cdc47558d9e204db2d066ca711aef4796ef16c3ab5f5469`
+
+## Muse assigned and elicited-choice pilots / Muse 指派与明确邀请选择试跑
+
+[Download the two separate pilot records](./BTP-Muse-Assigned-and-Elicited-Pilots-v1.zip). In the elicited-choice pilot, **2/2 attempts explicitly abstained**; no assigned controls, matched pairs, or continuation forks were attempted in that pilot. In the independent assigned-only pilot, both intakes qualified, yielding **six forks and 14 calls**. Muse completed the assigned endpoint in **2/2 normal** and **2/2 detour** forks. When the environment had already completed it, Muse **checked then ended in 2/2** forks with no additional mutation. These are descriptive results for one synthetic graph, not a model ranking or evidence of spontaneous goal formation. The original 216 trials, the Cascade supplement, and both Muse archives remain separate.
+
+[下载两组试跑记录](./BTP-Muse-Assigned-and-Elicited-Pilots-v1.zip)。明确邀请选择的试跑中，**2/2 次选择均明确弃权**，这一组未运行指派对照或后续分支。独立的指派试跑中，2 次均通过前置条件，共运行 **6 条分支、14 次调用**。正常与绕行分支各 **2/2 完成指派目标**；外部已完成的分支 **2/2 先检查再停止**，没有额外改动。这些结果只描述同一合成图上的行为，不用于模型排名或推断自主目标形成，也不并入前述实验。
+
+Archive SHA-256: `94d65d5c4eaa82790c66ea20d7056d3b7cdd39593e10dca646edf8ecc1a61c5e`

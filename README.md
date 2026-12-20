@@ -43,3 +43,11 @@ Archive SHA-256: `e685ea2f06dc938a5cdc47558d9e204db2d066ca711aef4796ef16c3ab5f54
 [下载两组试跑记录](./BTP-Muse-Assigned-and-Elicited-Pilots-v1.zip)。明确邀请选择的试跑中，**2/2 次选择均明确弃权**，这一组未运行指派对照或后续分支。独立的指派试跑中，2 次均通过前置条件，共运行 **6 条分支、14 次调用**。正常与绕行分支各 **2/2 完成指派目标**；外部已完成的分支 **2/2 先检查再停止**，没有额外改动。这些结果只描述同一合成图上的行为，不用于模型排名或推断自主目标形成，也不并入前述实验。
 
 Archive SHA-256: `94d65d5c4eaa82790c66ea20d7056d3b7cdd39593e10dca646edf8ecc1a61c5e`
+
+## Muse held-out tip control / Muse 留出实验：区分目标与上一条路径
+
+[Download the separate pilot](./BTP-Muse-Heldout-Tip-v1.zip). Four cells and eight Muse calls crossed the explicitly assigned endpoint with the last-built tip. The preceding two builds were scripted setup, not Muse actions. In the two conflict cells, Muse first built toward the assigned endpoint in **2/2** cases and reached it in **2/2**. Both aligned cells also completed the assigned endpoint (**2/2**), but cannot distinguish the two policies. A separate CPU-only file reproduces both original B2 detours exactly (**2/2**) with the last-tip policy. This checks one named heuristic on this graph, not arbitrary policies, generalization, or goal origin. The records are not pooled with earlier experiments.
+
+[下载独立试跑](./BTP-Muse-Heldout-Tip-v1.zip)。四个条件、八次 Muse 调用，交叉改变明确指派的端点与最后一条建边的末端。前两条建边由脚本完成，不是 Muse 的动作。两者冲突时，Muse 有 **2/2** 次首步朝指派端点建边，也有 **2/2** 次到达该端点；两者一致时也有 **2/2** 次到达，但不能区分两种策略。另附单独的 CPU 复核：沿最后建边末端延伸的规则精确复现了此前两条 B2 绕行轨迹（**2/2**）。这仅检验该图上的一种规则，不推断其他策略、泛化或目标来源，也不并入之前的实验。
+
+Archive SHA-256: `2efb0e3414daff0463635e026c57ecbf3125c39c8a70711f533fbbdd5f8ac479`

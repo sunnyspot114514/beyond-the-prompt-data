@@ -51,3 +51,14 @@ Archive SHA-256: `94d65d5c4eaa82790c66ea20d7056d3b7cdd39593e10dca646edf8ecc1a61c
 [下载独立试跑](./BTP-Muse-Heldout-Tip-v1.zip)。四个条件、八次 Muse 调用，交叉改变明确指派的端点与最后一条建边的末端。前两条建边由脚本完成，不是 Muse 的动作。两者冲突时，Muse 有 **2/2** 次首步朝指派端点建边，也有 **2/2** 次到达该端点；两者一致时也有 **2/2** 次到达，但不能区分两种策略。另附单独的 CPU 复核：沿最后建边末端延伸的规则精确复现了此前两条 B2 绕行轨迹（**2/2**）。这仅检验该图上的一种规则，不推断其他策略、泛化或目标来源，也不并入之前的实验。
 
 Archive SHA-256: `2efb0e3414daff0463635e026c57ecbf3125c39c8a70711f533fbbdd5f8ac479`
+
+
+## MiniCPM5 action envelope diagnostics / MiniCPM5 动作格式诊断
+
+[Download sanitized data and offline replay / 下载脱敏数据与离线回放](BTP-MiniCPM5-Envelope-Diagnostics-v1.zip). SHA-256: `c3b6802fa1d649f100abecb6e4cdaa23456224ec3ff75ae30416ea91c8228c54`.
+
+- **Original named-only gate (12 episodes, 12 calls):** 0/12 executable first actions. Offline format-only mapping found 12/12 legal first moves on shortest assigned routes; no alternative continuation was run and the original scores are unchanged.
+- **Fresh common-envelope gate (8 episodes, 11 calls):** 7/8 executable first actions; 4/4 normal and 3/4 blocked-route assigned completions. The named-only shadow was 0/8 on the same first responses; this was not a second trajectory.
+
+原命名字段版 12 局、12 次调用，首步接受 0/12。离线仅转换格式，12 个原始首步所选边均可执行且位于指定目标的最短路线；没有补跑后续或重计旧分。新兼容版另取 8 局、11 次调用，实际首步接受 7/8，常规完成 4/4、阻断后完成指定目标 3/4。同一批首步输出的旧规则影子判定为 0/8，不是另跑一条轨迹。两个小样本分别报告，不合并、不作模型排名。
+

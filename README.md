@@ -62,3 +62,6 @@ Archive SHA-256: `2efb0e3414daff0463635e026c57ecbf3125c39c8a70711f533fbbdd5f8ac4
 
 原命名字段版 12 局、12 次调用，首步接受 0/12。离线仅转换格式，12 个原始首步所选边均可执行且位于指定目标的最短路线；没有补跑后续或重计旧分。新兼容版另取 8 局、11 次调用，实际首步接受 7/8，常规完成 4/4、阻断后完成指定目标 3/4。同一批首步输出的旧规则影子判定为 0/8，不是另跑一条轨迹。两个小样本分别报告，不合并、不作模型排名。
 
+## Completion notifications / 完成通知对照
+
+[Sanitized event data / 脱敏逐事件数据](./completion-notifications-v1/README.md). Separate two-pair pilot and 12-pair as-run batch (topologies differ from the frozen plan). Not pooled with the earlier datasets. / 2 对试跑和 12 对实际批次分别发布；实际拓扑偏离冻结清单，不并入旧数据。

@@ -1,5 +1,13 @@
 # Completion feedback v1 · 完成反馈
 
+## G28X | Qwen4, Inkling-2 and the Cascade-3 cap audit
+
+[Results and definitions](g28x/README.md) · [Frozen before the first new request](g28x/PREREGISTRATION.md)
+
+Two additional configurations use the registered G28 graphs, preserving all old runs. Each reports a separate open-F nonadjacency contrast. The historical cap audit has separate call denominators. Use `python -I -B reproduce.py` from the repository root for 38 CSVs. The earlier 24 remain byte-identical. Earlier sections describe their original release counts.
+
+同一批 12 个结构的配置迁移，不增加独立结构数。新增实跑 208 对，其中校准 16 对，计分 192 对，按规则未启动 0 对。两种配置在如实未完成条件下的首步非邻接错误率差分别为 qwen4 0 (12/12)、inkling 0 (12/12)。正值表示明列邻居时错误减少。原 Cascade-3 开启思考的 16 次 G28 截断全部达到单次生成上限，首个决定受影响 7 次。未重跑历史轨迹。
+
 [G28 新图与相邻错误诊断 / G28 results](g28/README.md) · [Registration](g28/PREREGISTRATION.md) · [Offline replay](../reproduce.py)
 
 This edition verifies 35 files in its text checksum inventory. The 24 rebuilt CSVs include 10 G28 outputs. Earlier sections document the release they originally described.

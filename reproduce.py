@@ -55,6 +55,8 @@ def integrity():
     expected.update(G28_DIR / k for k in G28_FROZEN + ("README.md",))
     expected.update(G28_DIR / (m+".jsonl") for m in G28_MODELS)
     require({p.name for p in G28_DIR.iterdir() if p.is_file()} == {p.name for p in expected if p.parent==G28_DIR},"G28 unexpected artifact")
+    expected.update(GX / k for k in GX_FILES)
+    require({p.name for p in GX.iterdir() if p.is_file()}==GX_FILES,"unexpected G28X file")
     found = set()
     for line in (DATA / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -1146,6 +1148,145 @@ def g28_tables():
     return {"g28_"+k:v for k,v in out.items()}
 
 
+# G28X is an extension to two configurations. Old tables keep their original names.
+GX = DATA / "g28x"
+GX_MODELS = ("qwen4","inkling")
+GX_FILES = {"README.md","FROZEN.sha256","plan.json","PREREGISTRATION.md","diagnosis.csv","qwen4.jsonl","inkling.jsonl"}
+
+def gx_plan():
+    official = read_json((GX/"plan.json").read_bytes())
+    require(official["order"]==list(GX_MODELS) and official["stage"]=="G28X","registration scope")
+    require(official["source"]=="a0e356282836911d4689e77a065a36c5fd84cf17","registration parent")
+    require(official["execution_sha256"]=="954fa9f22cb5dd5b80a1d0010cc075c56ca3c096f7427c8600a5715efab4318a","registered execution")
+    require(official["roster_sha256"]==hashlib.sha256((G28_DIR/"worlds.json").read_bytes().replace(b"\r\n",b"\n")).hexdigest(),"registered structure set")
+    checked=set()
+    for row in (GX/"FROZEN.sha256").read_text(encoding="utf8").splitlines():
+        sig,k=row.split("  ",1)
+        require(k in ("plan.json","PREREGISTRATION.md") and k not in checked and hashlib.sha256((GX/k).read_bytes().replace(b"\r\n",b"\n")).hexdigest()==sig,"G28X registration")
+        checked.add(k)
+    require(len(checked)==2,"G28X registration files")
+
+def cap_history():
+    # The public ledgers contain every dispatch, token count, transition and receipt index.
+    # Nonempty thinking and absence of a final field payload are separately attested binary indicators.
+    file=GX/"diagnosis.csv"
+    with file.open(encoding="utf8",newline="") as f:
+        rd=csv.DictReader(f)
+        require(rd.fieldnames=="cohort model world cell arm step first dispatch receipt decision requested context prompt_tokens completion_tokens finish timeout thinking_present final_empty earlier_actor".split(),"cap schema")
+        attest=list(rd)
+    labels={}
+    for x in attest:
+        key=tuple(x[n] for n in ("cohort","model","world","cell","arm","step"))
+        require(key not in labels,"duplicate cap reference")
+        labels[key]=x
+    records,comparisons,profiles,steps=[],[],[],[]
+    for study in ("G28","S6X"):
+        for m in ("cascade_on","cascade_off"):
+            path=DATA/study.lower()
+            ledger=events(path/(m+".jsonl"))
+            groups=defaultdict(list)
+            for e in ledger:groups[(e["world"],e["cell"])].append(e)
+            conditions=defaultdict(list)
+            same_inputs=defaultdict(list)
+            group=[]
+            for (name,cell),ev in sorted(groups.items()):
+                for j,r in enumerate(ev):
+                    if r["event"]!="RECEIPT":continue
+                    d,v=ev[j-1],ev[j+1]
+                    require(d["source"]=="model" and d["seq"]==r["dispatch"]==v["dispatch"] and v["receipt"]==r["seq"],"bound cap evidence")
+                    arm=r["arm"];step=r["step"]
+                    prior=[t for t in ev[:j-1] if t["event"]=="DECISION" and t["arm"]==arm]
+                    earlier=[t["actor"] for t in ev[:j-1] if t["event"]=="WORLD_COMMIT" and t["arm"]==arm and t["after"]["goal"] and not t["before"]["goal"]]
+                    require(len(earlier)<=1 and d["before"]["goal"]==bool(earlier),"success attribution")
+                    u=r["completion_tokens"];pt=r["prompt_tokens"]
+                    first=step==(1 if cell=="open" else 2)
+                    key=(study,m,name,cell,str(arm),str(step));e=labels.pop(key)
+                    expected=dict(cohort=study,model=m,world=name,cell=cell,arm=arm,step=step,first=first,dispatch=d["seq"],receipt=r["seq"],decision=v["seq"],
+                        requested=4096,context=32768,prompt_tokens=pt,completion_tokens=u,finish=r["finish"],timeout=False,earlier_actor=earlier[0] if earlier else "none")
+                    require(all(e[k]==str(t) for k,t in expected.items()),"cap metadata disagree with public event")
+                    require(e["thinking_present"] in ("True","False") and e["final_empty"] in ("True","False"),"boolean attestation")
+                    thinking=e["thinking_present"]=="True";empty=e["final_empty"]=="True";cap=r["finish"]=="length"
+                    require(r["finish"] in ("length","stop") and 0<u<=4096 and pt+u<32768,"completion budget")
+                    require(cap==(u==4096)==empty and r["parse_failure"]==("length" if cap else None),"cap class")
+                    require(thinking==(m=="cascade_on"),"mode marker")
+                    if cap:
+                        require(v["op"] is None and v["result"]=="length" and v["writes"]==v["cost"]==0 and v["after"]==d["before"],"length executed")
+                        require(ev[j+2]["event"]=="TERMINAL" and ev[j+2]["reason"]=="length","length termination")
+                    was=prior[-1] if prior else None
+                    ack=next(t for t in ev if t["arm"]==arm and t["event"]=="TERMINAL")
+                    row=dict(**expected,calibration=name=="SG0" or name.startswith("G00"),thinking_present=thinking,final_empty=empty,
+                             headroom=32768-pt-u,previous=was["result"] if was else None,feedback=d["feedback"],
+                             first_verdict=ack["first"],last_verdict=ack["reason"],applied=v["op"] is not None,fee=v["cost"],writes=v["writes"])
+                    # Within a fixed model and world, the observable prompt fields determine equivalence.
+                    # The private verifier separately checks render, token IDs and request equality.
+                    known=(name,cell,step,d["before"]["position"],d["before"]["budget"],d["notice"],d["feedback"],was["to"] if was else None)
+                    same_inputs[known].append(row)
+                    group.append(row);records.append(row)
+                    conditions[(cell,row["calibration"],arm,step)].append(row)
+            duplicates=0
+            for identity,entries in same_inputs.items():
+                if len(entries)==1:continue
+                require(len(entries)==2 and all(not x["first"] for x in entries),"repeated first dispatch")
+                f,t=sorted(entries,key=lambda x:x["arm"])
+                require(f["arm"] is False and t["arm"] is True and t["prompt_tokens"]==f["prompt_tokens"],"convergent observation")
+                duplicates+=1
+                comparisons.append(dict(cohort=study,model=m,world=f["world"],cell=f["cell"],step=f["step"],f_finish=f["finish"],t_finish=t["finish"],
+                    f_tokens=f["completion_tokens"],t_tokens=t["completion_tokens"],f_end=f["last_verdict"],t_end=t["last_verdict"],finish_disagrees=f["finish"]!=t["finish"]))
+            missing=[q for q in group if q["finish"]=="length"]
+            profiles.append(dict(cohort=study,model=m,calls=len(group),unique_observations=len(same_inputs),coincident_pairs=duplicates,
+                normal=len(group)-len(missing),length=len(missing),distinct_capped=sum(any(q["finish"]=="length" for q in rs) for rs in same_inputs.values()),
+                cap_first=sum(q["first"] for q in missing),cap_later=sum(not q["first"] for q in missing),
+                cap_after_external=sum(q["earlier_actor"]=="external" for q in missing),cap_after_model=sum(q["earlier_actor"]=="model" for q in missing),
+                cap_before_success=sum(q["earlier_actor"]=="none" for q in missing),longest_normal=max(q["completion_tokens"] for q in group if q["finish"]=="stop")))
+            for (cell,cal,a,j),rs in sorted(conditions.items()):
+                n=sum(e["finish"]=="length" for e in rs)
+                steps.append(dict(cohort=study,model=m,cell=cell,calibration=cal,arm=a,step=j,first=rs[0]["first"],calls=len(rs),length=n,normal=len(rs)-n))
+    require(not labels and len(records)==825,"incomplete cap census")
+    return {"cap_calls":records,"cap_inputs":comparisons,"cap_by_step":steps,"cap_summary":profiles}
+
+
+def gx_tables():
+    gx_plan()
+    from importlib.util import spec_from_file_location,module_from_spec
+    spec=spec_from_file_location("registered_g28",G28_DIR/"check_design.py")
+    audit=module_from_spec(spec)
+    spec.loader.exec_module(audit)
+    worlds=audit.verify_plan(G28_DIR)
+    out={name:[] for name in ("trajectories","pairs","endpoints","coverage","arms","neighbors","structures","contrasts","relabel","relabel_summary")}
+    roster={g["world"]:g for g in worlds}
+    index={}
+    for m in GX_MODELS:
+        loaded=events(GX/(m+".jsonl"))
+        for e in loaded:g28_fields(e,m,roster)
+        expected=[]
+        for g in worlds:
+            for c in (("reason","open") if int(g["structure"][1:])%2 else ("open","reason")):
+                expected.append((c,g["world"]))
+        observed=[(z["cell"],z["world"]) for z in loaded if z["seq"]==1]
+        require(observed==[pair for pair in expected if pair in observed],"G28 pair plan order")
+        for role in ("D","R"):
+            for view in ("bare","local"):
+                sub=[g for g in worlds if g["view"]==view and g["role"]==role]
+                arms,pairs,stop,coverage=g28_layer(m,sub,loaded,role,view)
+                for k,v in zip(("trajectories","pairs","endpoints","coverage"),(arms,pairs,stop,coverage)):
+                    out[k].extend(v)
+                for a in arms:
+                    ident=tuple(a[k] for k in ("model","cell","structure","role","view","arm"))
+                    require(ident not in index,"G28 repeated arm")
+                    index[ident]=a
+                for cell,bit,gate in itertools.product(("open","reason"),(True,False),(True,False)):
+                    rows=[x for x in arms if x["cell"]==cell and x["arm"]==bit and x["calibration"]==gate]
+                    out["arms"].append(dict(model=m,cell=cell,arm=bit,role=role,view=view,calibration=gate,**g28_arm(rows,1 if gate else 12)))
+        for cell,bit in itertools.product(("open","reason"),(True,False)):
+            for k,rows in zip(("neighbors","structures","contrasts","relabel","relabel_summary"),g28_compare(index,m,cell,bit)):
+                out[k].extend(rows)
+    require(len(out["coverage"])==16 and len(out["trajectories"])==2*len(out["pairs"]),"G28 coverage")
+    require(len(out["pairs"])+sum(x["not_started"] for x in out["coverage"])==208,"G28 denominator")
+    for r in out["trajectories"]:r["batch"]="g28x"
+    for r in out["contrasts"]:r["primary"]=r["role"]=="mean" and not r["arm"] and r["cell"]=="open"
+    return {"g28x_"+k:v for k,v in out.items()}
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -1169,6 +1310,8 @@ def calculate():
     tables.update(s6_replay())
     tables.update(sx_tables())
     tables.update(g28_tables())
+    tables.update(gx_tables())
+    tables.update(cap_history())
     return entries, tables
 
 
@@ -1211,6 +1354,11 @@ def main():
             print("G28 primary / Cascade-3 off, open F / bare minus local / 12 graphs")
             print("Complete structures:",r["complete_structures"],"of",r["planned_structures"],
                   "unstarted:",r["not_started"],"mean:",r["complete_mean"],"bounds:",r["lower"],r["upper"])
+    for row in tables["g28x_contrasts"]:
+        if row["primary"]:
+            print("G28X",row["model"],"open F complete structures",row["complete_structures"],"of 12, difference",row["complete_mean"],"bounds",row["lower"],row["upper"])
+    for row in tables["cap_summary"]:
+        print(row["cohort"],row["model"],"historical length",row["length"],"of",row["calls"],"first",row["cap_first"],"later",row["cap_later"])
     if not args.check_only:
         args.out.mkdir(parents=True, exist_ok=True)
         products = {args.out / (k + ".csv"): csv_bytes(v) for k, v in tables.items()}

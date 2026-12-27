@@ -1,5 +1,11 @@
 # Completion feedback v1 · 完成反馈
 
+[S6X 多配置扩展 / Additional configurations](s6x/README.md) · [Reproduction program / 一键复算](../reproduce.py)
+
+The five S6X tables extend the previous nine. S6X reuses the original S6 graph roster and treats each configuration and condition separately. The complete public release now verifies 24 text files against this directory's checksum list. Paths are relative to the repository root. Prior tables retain their original scope and denominators.
+
+新增六种配置的事件分别存储，校准及未通过门禁的条件都保留。复算 14 张表时不需要模型文件。旧文档各节中的表数和模型数对应各自历史批次。
+
 [S6 六节点扩展与字段说明](s6/README.md) · [S6 worlds](s6/worlds.json) · [S6 events](s6/events.jsonl)
 
 The same command writes three additional S6 tables. The six earlier tables are unchanged. 六节点扩展的两个对照各有独立校准。主任务的 12 个世界跨层复用。只对公开字段重放，不用模型和网络。

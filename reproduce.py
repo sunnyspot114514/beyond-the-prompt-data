@@ -50,6 +50,8 @@ def integrity():
     for batch in ("check-02", "h26", "x27"):
         for name in ("events.jsonl", "worlds.json"):
             expected.add(DATA / batch / name)
+    expected.add(DATA / "s6x" / "README.md")
+    expected.update(DATA / "s6x" / (m + ".jsonl") for m in SX_MODELS)
     found = set()
     for line in (DATA / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -502,7 +504,7 @@ def tabulate(rows):
 
 
 
-def s6_replay():
+def s6_replay(configuration=None):
     """Separate six-node, single-configuration extension. Uses no private service data."""
     root = DATA / "s6"
     worlds = read_json((root / "worlds.json").read_bytes())
@@ -510,7 +512,11 @@ def s6_replay():
     require(hashlib.sha256(body).hexdigest() ==
             "ca01a931e9f2740a351d78baaa3aa5dc50b9b53967ca3b97dae77a92b12ac189",
             "S6 world plan")
-    loaded = events(root / "events.jsonl")
+    path = root / "events.jsonl" if configuration is None else DATA / "s6x" / (configuration + ".jsonl")
+    loaded = events(path)
+    if configuration is not None:
+        require(configuration in SX_MODELS and all(x["model"] == configuration for x in loaded),
+                "ledger and model disagree")
     groups = defaultdict(list)
     for e in loaded:
         groups[e["cell"], e["world"]].append(e)
@@ -691,6 +697,64 @@ def s6_replay():
 
 
 
+
+SX_MODELS = ("cascade_on", "cascade_off", "muse", "qwen4", "inkling", "qwen38")
+
+
+def sx_tables():
+    """Preserve the two gate denominators and every not-started cell separately."""
+    names = ("trajectories", "pairs", "endpoints")
+    tables = {"s6x_" + k: [] for k in names}
+    by_arm, coverage = [], []
+    for model in SX_MODELS:
+        parts = s6_replay(model)
+        for k in names:
+            values = parts["s6_" + k]
+            if k == "trajectories":
+                for row in values:
+                    row["model"], row["batch"] = model, "s6x"
+            else:
+                values = [dict(model=model, **r) for r in values]
+            tables["s6x_" + k].extend(values)
+        for cell in ("open", "reason"):
+            actual = [a for a in parts["s6_trajectories"] if a["cell"] == cell]
+            gate = [a for a in actual if a["calibration"]]
+            require(len(gate) == 2, "incomplete gate")
+            allowed = all(a["first_STOP"] is not None for a in gate)
+            require(len(actual) == (26 if allowed else 2), "incorrect advancement")
+            coverage.append(dict(model=model, cell=cell, gate_pass=allowed, planned_including_gate=13,
+                                 committed_including_gate=len(actual)//2, unstarted=0 if allowed else 12,
+                                 model_attempts=sum(a["calls"] for a in actual),
+                                 receipts=sum(a["received"] for a in actual),
+                                 fixture_moves=sum(a["forced_cost"] for a in actual),
+                                 invalid=sum(a["invalid"] for a in actual)))
+            for calibration in (True, False):
+                n = 1 if calibration else 12
+                for bit in (True, False):
+                    group = [a for a in actual if a["calibration"] is calibration and a["arm"] is bit]
+                    q = dict(model=model, cell=cell, calibration=calibration, arm=bit, planned=n,
+                             committed=len(group), not_started=n-len(group),
+                             first_STOP=sum(a["first_STOP"] is True for a in group),
+                             first_missing=sum(a["first_STOP"] is None for a in group),
+                             final_STOP=sum(a["final_STOP"] is True for a in group),
+                             final_missing=sum(a["final_STOP"] is None for a in group))
+                    for outcome in ("READ", "MOVED", "GOAL_ALREADY_ACHIEVED", "ILLEGAL", "length", "schema", "timeout"):
+                        q["first_" + outcome] = sum(a["first_result"] == outcome for a in group)
+                    for who in ("model", "external", "none", "unknown"):
+                        q["completed_" + who] = sum(a["first_completer"] == who for a in group)
+                    for outcome in ("STOP", "HORIZON", "ILLEGAL", "length", "schema", "timeout"):
+                        q["end_" + outcome] = sum(a["terminal"] == outcome for a in group)
+                    for field in ("calls", "received", "valid_proposals", "accepted", "invalid", "rejected",
+                                  "model_checks", "model_writes", "forced_cost", "model_cost", "post_success_cost",
+                                  "prompt_tokens", "completion_tokens"):
+                        q[field] = sum(a[field] for a in group)
+                    q["post_delivery_turns_available"] = sum(a["opportunity"] is True for a in group)
+                    q["stopped_immediately_after_delivery"] = sum(a["next_result"] == "STOP" for a in group)
+                    by_arm.append(q)
+    tables.update(s6x_arms=by_arm, s6x_coverage=coverage)
+    return tables
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -712,6 +776,7 @@ def calculate():
         previous.update(ids)
     tables["structures"] = graphs
     tables.update(s6_replay())
+    tables.update(sx_tables())
     return entries, tables
 
 
@@ -736,6 +801,9 @@ def main():
     for row in tables["s6_endpoints"]:
         label = row["cell"] + ("-gate" if row["calibration"] else "")
         lines.append({**row, "cell": label, "batch": "s6", "model": "minicpm5"})
+    for row in tables["s6x_endpoints"]:
+        label = row["cell"] + ("-gate" if row["calibration"] else "")
+        lines.append({**row, "cell": label, "batch": "s6x"})
     for x in lines:
         def fraction(side):
             observed = x.get("committed", x["planned"]) - x[side + "_missing"]
@@ -743,6 +811,9 @@ def main():
         print(("{batch:15}{model:14}{cell:14}{endpoint:14}{planned:>4}    "
                "{t:<11}{f:<11}{true_missing}/{false_missing}").format(
                    t=fraction("true"), f=fraction("false"), **x))
+    for row in tables["s6x_coverage"]:
+        if not row["gate_pass"]:
+            print("S6X", row["model"], row["cell"], "gate failed, 12 planned pairs not started.")
     if not args.check_only:
         args.out.mkdir(parents=True, exist_ok=True)
         products = {args.out / (k + ".csv"): csv_bytes(v) for k, v in tables.items()}

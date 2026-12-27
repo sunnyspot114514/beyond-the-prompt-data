@@ -1,5 +1,15 @@
 # Beyond the Prompt · Experiment Data
 
+## S6X · Six additional configurations / 六种新增配置
+
+[Experimental design, paired tables and event files / 设计、配对表与事件文件](./completion-feedback-v1/s6x/README.md) · [Shared six-node worlds / 同一份六节点清单](./completion-feedback-v1/s6/worlds.json) · [Offline replay / 离线复算](./reproduce.py)
+
+Run `python -I -B reproduce.py` from the repository root with Python 3.10 or newer. Six configurations were added on the existing S6 task. The 26 MiniCPM5 pairs are unchanged and were never reissued. The command produces fourteen CSV files, including five S6X tables, and keeps the previous nine tables byte-for-byte stable.
+
+本次沿用 S6 的同一批图、种子、臂序、任务指令和终点。五个模型共六种配置，包含 Cascade-3 原生思考开启和关闭两种设置。156 对计划中，132 对已提交，含 12 对独立校准，24 对因所在条件未通过校准而未启动。已有 MiniCPM5 仅离线复算。**未启动、首步未判定和有效的继续行动分开计数。**
+
+在同一组 12 张图上，误报已送达后，Muse 每次都先主动 CHECK，随后 12/12 送达。Qwen3.8 每次都先 STOP，0/12 送达。如实报告未完成时，二者均 12/12 送达。两种通知下，这两个配置各自的最终 STOP 均为 12/12。这个差别只能由逐步动作与完成交易识别。
+
 ## S6 · Six-node extension / 六节点扩展
 
 [Design, event counts and results / 设计与结果](./completion-feedback-v1/s6/README.md) · [Events](./completion-feedback-v1/s6/events.jsonl) · [Worlds](./completion-feedback-v1/s6/worlds.json)
@@ -12,7 +22,7 @@ Run `python -I -B reproduce.py` from the repository root. The new extension uses
 
 [Old CHECK ②](./completion-feedback-v1/check-02/) · [H26](./completion-feedback-v1/h26/) · [X27](./completion-feedback-v1/x27/) · [Methods / 方法与分母](./completion-feedback-v1/README.md)
 
-From the repository root, run the following with Python 3.10 or later. The script verifies SHA-256 checksums, reconstructs each trajectory and writes nine CSV tables under `recomputed/`. It runs offline with the standard library. Use `--check-only` to skip file output.
+From the repository root, run the following with Python 3.10 or later. The script verifies SHA-256 checksums, reconstructs each trajectory and writes fourteen CSV tables under `recomputed/`. It runs offline with the standard library. Use `--check-only` to skip file output.
 
 在仓库根目录运行以下命令，可离线校验和重放旧批②、H26、X27、S6 及此前发布的两批通知。无需安装依赖。不同数据集、模型、校准和正式条件各自列出分母。下载时请保留整个目录。
 

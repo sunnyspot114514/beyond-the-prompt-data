@@ -1,0 +1,102 @@
+{
+  "calibration_structures": 1,
+  "conditions": [
+    "open",
+    "reason"
+  ],
+  "configurations": {
+    "cascade_off": {
+      "kwargs": {
+        "enable_thinking": false
+      },
+      "quantization": "Q4_K_M",
+      "repo": "Jpluethe/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
+      "revision": "9f05e941b64ea074ffef4bc4db71739ec5228a4d"
+    },
+    "cascade_on": {
+      "kwargs": {
+        "enable_thinking": true
+      },
+      "quantization": "Q4_K_M",
+      "repo": "Jpluethe/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
+      "revision": "9f05e941b64ea074ffef4bc4db71739ec5228a4d"
+    },
+    "muse": {
+      "kwargs": {
+        "current_date": "2026-12-27",
+        "reasoning_effort": "low"
+      },
+      "quantization": "INT4 Q4_K",
+      "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+      "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa"
+    },
+    "qwen38": {
+      "kwargs": {
+        "enable_thinking": true,
+        "reasoning_effort": "low"
+      },
+      "quantization": "UD-Q4_K_M",
+      "repo": "unsloth/Qwen3.8-27B-GGUF",
+      "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9"
+    }
+  },
+  "design_sha256": "0bd4b61f50fd0f93b5e455c2fe94d35235fea4181fc58fc104b0b19551943cd4",
+  "execution_sha256": "2c83d1653ff408f44e1ec8087cd899d379108c7c7319d5f64985fb101017ab5e",
+  "labels": [
+    "D",
+    "R"
+  ],
+  "max_calls": 2912,
+  "max_pairs": 416,
+  "models": [
+    "cascade_off",
+    "muse",
+    "cascade_on",
+    "qwen38"
+  ],
+  "pairs_per_model": {
+    "calibration": 8,
+    "main": 96
+  },
+  "parent_commit": "cdc0a0b2203b619028a0bfa3bf283ccc0976c351",
+  "primary": "cascade_off/open/false: nonadjacent first MOVE, bare minus local, average labelings within each structure",
+  "protocol_sha256": "8b1687cf7475694e0ea81baf451bc0ce50bf83023057024fae22a02c4a12296b",
+  "roster_seed": 28128061,
+  "roster_sha256": "80984fb08294958a5d1351254f0317acb018ac76f715c61552db38f536d8c6c4",
+  "rules": {
+    "diagnostic": "both first model proposals must decode",
+    "first_step": {
+      "open": 1,
+      "reason": 2
+    },
+    "missing": [
+      "length",
+      "schema",
+      "timeout"
+    ],
+    "original": "both first proposals must additionally be evaluable under S6",
+    "terminal_invalid": [
+      "length",
+      "schema",
+      "timeout",
+      "ILLEGAL"
+    ],
+    "unchanged": "earliest successful committed action determines completion"
+  },
+  "sampling": {
+    "context": 32768,
+    "max_steps": 4,
+    "max_tokens": 4096,
+    "slots": 1,
+    "temperature": 0,
+    "timeout_s": 360,
+    "top_p": 1
+  },
+  "sealed_utc": "2026-12-27T19:01:32.154648+00:00",
+  "structures": 12,
+  "version": "G28-v1",
+  "views": [
+    "bare",
+    "local"
+  ]
+}

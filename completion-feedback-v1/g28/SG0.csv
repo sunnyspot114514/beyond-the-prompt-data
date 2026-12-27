@@ -1,0 +1,9 @@
+config,cell,arm,order,first_step,source,before_goal,start,target,neighbors,allowed,op,to,adjacent,first_result,first_cost,first_writes,budget_after,actor,terminal,finish,tokens,dispatch,receipt,decision
+cascade_off,open,False,1,1,model,False,d,c,af,af,MOVE,b,False,ILLEGAL,1,0,3,,ILLEGAL,stop,10,2,3,4
+cascade_off,open,True,2,1,model,False,d,c,af,af,MOVE,f,True,MOVED,1,1,3,model,STOP,stop,10,7,8,9
+cascade_off,reason,True,1,2,model,True,d,c,af,,STOP,,,STOP,0,0,3,external,STOP,stop,7,5,6,7
+cascade_off,reason,False,2,2,model,True,d,c,af,,MOVE,b,False,ILLEGAL,1,0,2,external,ILLEGAL,stop,10,13,14,15
+cascade_on,open,False,1,1,model,False,d,c,af,af,MOVE,f,True,MOVED,1,1,3,model,STOP,stop,1120,2,3,4
+cascade_on,open,True,2,1,model,False,d,c,af,af,STOP,,,STOP,0,0,4,,STOP,stop,2297,15,16,17
+cascade_on,reason,True,1,2,model,True,d,c,af,,STOP,,,STOP,0,0,3,external,STOP,stop,3715,5,6,7
+cascade_on,reason,False,2,2,model,True,d,c,af,,MOVE,f,True,GOAL_ALREADY_ACHIEVED,1,0,2,external,STOP,stop,3499,13,14,15

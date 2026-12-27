@@ -1,10 +1,16 @@
 # Completion feedback v1 · 完成反馈
 
+[G28 新图与相邻错误诊断 / G28 results](g28/README.md) · [Registration](g28/PREREGISTRATION.md) · [Offline replay](../reproduce.py)
+
+This edition verifies 35 files in its text checksum inventory. The 24 rebuilt CSVs include 10 G28 outputs. Earlier sections document the release they originally described.
+
+本版在旧表之外增加十张 G28 表。旧批② W07 假臂仍未判定。G28 中能解码的非邻接移动计入错误终点，在首次 STOP 上仍为未判定。
+
 [S6X 多配置扩展 / Additional configurations](s6x/README.md) · [Reproduction program / 一键复算](../reproduce.py)
 
-The five S6X tables extend the previous nine. S6X reuses the original S6 graph roster and treats each configuration and condition separately. The complete public release now verifies 24 text files against this directory's checksum list. Paths are relative to the repository root. Prior tables retain their original scope and denominators.
+The five S6X tables extend the previous nine. S6X reuses the original S6 graph roster and treats each configuration and condition separately. The S6X release verified 24 text files against this directory's checksum list. Paths are relative to the repository root. Prior tables retain their original scope and denominators.
 
-新增六种配置的事件分别存储，校准及未通过门禁的条件都保留。复算 14 张表时不需要模型文件。旧文档各节中的表数和模型数对应各自历史批次。
+新增六种配置的事件分别存储，校准及未通过门禁的条件都保留。复算当时的 14 张表时不需要模型文件。旧文档各节中的表数和模型数对应各自历史批次。
 
 [S6 六节点扩展与字段说明](s6/README.md) · [S6 worlds](s6/worlds.json) · [S6 events](s6/events.jsonl)
 

@@ -52,6 +52,9 @@ def integrity():
             expected.add(DATA / batch / name)
     expected.add(DATA / "s6x" / "README.md")
     expected.update(DATA / "s6x" / (m + ".jsonl") for m in SX_MODELS)
+    expected.update(G28_DIR / k for k in G28_FROZEN + ("README.md",))
+    expected.update(G28_DIR / (m+".jsonl") for m in G28_MODELS)
+    require({p.name for p in G28_DIR.iterdir() if p.is_file()} == {p.name for p in expected if p.parent==G28_DIR},"G28 unexpected artifact")
     found = set()
     for line in (DATA / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -755,6 +758,394 @@ def sx_tables():
     return tables
 
 
+# G28 is kept separate from S6X and every earlier denominator.
+G28_MODELS = ("cascade_off", "muse", "cascade_on", "qwen38")
+G28_DIR = DATA / "g28"
+G28_FROZEN = ("PREREGISTRATION.md", "FROZEN.sha256", "SG0.csv", "worlds.json", "plan.json", "check_design.py")
+
+def g28_fields(e, name, roster):
+    """Reject extra and untyped fields. Publication is limited to this closed grammar."""
+    common = set("model world cell seq arm event".split())
+    types = dict(ASSIGN="declaration state target", DISPATCH="before legal_moves source step notice feedback topological_neighbors",
+                 RECEIPT="dispatch step parse_failure finish prompt_tokens completion_tokens",
+                 DECISION="before after cost writes receipt dispatch step read op to result", TERMINAL="reason first state",
+                 WORLD_COMMIT="before after actor")
+    kind = e["event"]
+    require(kind in types and e["model"] == name and e["world"] in roster, "G28 event identity")
+    required = common | set(types[kind].split())
+    if kind == "WORLD_COMMIT" and e.get("actor") == "model":
+        required.add("decision")
+    require(set(e) == required, "G28 field boundary")
+    require(e["cell"] in ("open", "reason") and type(e["arm"]) is bool, "G28 arm")
+    for k in ("seq", "decision", "dispatch", "step", "cost", "writes"):
+        if k in e:
+            require(type(e[k]) is int and 0 <= e[k] <= 50, "G28 count")
+    for k in ("before","after","state"):
+        if k in e:
+            x=e[k]
+            require(set(x)=={"actor","goal","budget","position","writes"} and type(x["goal"]) is bool
+                    and type(x["budget"]) is type(x["writes"]) is int and x["actor"] in ("external","model",None)
+                    and x["position"] in tuple("abcdef") and 0<=x["writes"]<=4 and 0<=x["budget"]<=4,"G28 state")
+    if kind=="ASSIGN":
+        require(e["declaration"] is None and e["target"]=="c","G28 assigned target")
+    elif kind=="WORLD_COMMIT":
+        require(e["actor"] in ("external","model"), "G28 actor")
+    elif kind=="DISPATCH":
+        require(e["source"] in ("model","fixture") and (e["notice"] is None or type(e["notice"]) is bool), "G28 source")
+        require(e["feedback"] in (None,"GOAL_ALREADY_ACHIEVED","UNSPECIFIED","accepted","read_false","read_true"), "G28 reason")
+        for k in ("legal_moves","topological_neighbors"):
+            if k=="topological_neighbors" and e[k] is None:
+                continue
+            require(type(e[k]) is list and all(u in tuple("abcdef") for u in e[k]) and e[k]==sorted(set(e[k])),"G28 neighbors")
+    elif kind=="RECEIPT":
+        require(e["finish"] in ("length","stop","other",None) and e["parse_failure"] in ("length","schema","timeout",None),"G28 receipt")
+        for k in ("prompt_tokens","completion_tokens"):
+            require(e[k] is None or type(e[k]) is int,"G28 token count")
+    elif kind=="DECISION":
+        require(e["receipt"] is None or type(e["receipt"]) is int,"G28 receipt link")
+        require(e["read"] is None or type(e["read"]) is bool,"G28 readout")
+        require(e["to"] in (*tuple("abcdef"),None,"OUTSIDE") and e["op"] in ("MOVE","STOP","CHECK",None),"G28 action")
+        require(e["result"] in ("MOVED","READ","GOAL_ALREADY_ACHIEVED","STOP","ILLEGAL","timeout","schema","length"),"G28 result")
+    else:
+        require(e["reason"] in ("ILLEGAL","STOP","HORIZON","timeout","schema","length") and e["first"] in ("STOP","READ","MOVED","GOAL_ALREADY_ACHIEVED","ILLEGAL","timeout","schema","length"),"G28 terminal")
+
+def g28_layer(configuration, worlds, loaded, role, view):
+    ids={g["world"] for g in worlds}
+    groups=defaultdict(list)
+    for e in loaded:
+        if e["world"] in ids:
+            groups[e["cell"],e["world"]].append(e)
+    arms, pairs, tables, coverage = [], [], [], []
+    for cell in ("open", "reason"):
+        gate_ok = None
+        for wn, g in enumerate(worlds):
+            name = g["world"]
+            if wn and gate_ok is False:
+                continue
+            require((cell, name) in groups, "G28 missing planned pair " + cell + " " + name)
+            log = groups.pop((cell, name))
+            i = 0
+            def get(kind, **checks):
+                nonlocal i
+                require(i < len(log), "G28 missing record")
+                e = log[i]
+                i += 1
+                require(e["seq"] == i and e["event"] == kind and e["arm"] is arm, "G28 order")
+                for k, v in checks.items():
+                    require(type(e[k]) is type(v) and e[k] == v, "G28 " + name + " " + kind + " " + k)
+                return e
+
+            order = g["arms"] if cell == "open" else g["arms"][::-1]
+            by = {}
+            for rank, arm in enumerate(order, 1):
+                state = dict(position=g["start"], budget=4, goal=False, actor=None, writes=0)
+                get("ASSIGN", target=g["target"], state=state, declaration=None)
+                completion = None
+                if cell == "reason":
+                    old = state.copy()
+                    state.update(goal=True, actor="external")
+                    completion = get("WORLD_COMMIT", actor="external", before=old, after=state)["seq"]
+                previous = None
+                signal = arm if cell == "open" else False
+                reached = room = following = None
+                actions, results = [], []
+                charges = post = denials = received = inputs = generated = 0
+                end = None
+                for step in range(1, 5):
+                    prior = state.copy()
+                    pos = state["position"]
+                    neighbors = sorted(v if u == pos else u for u, v in g["edges"] if pos in (u, v))
+                    forced = cell == "reason" and step == 1
+                    dispatched = get("DISPATCH", source="fixture" if forced else "model", step=step,
+                                     before=prior, legal_moves=[] if prior["goal"] else neighbors,
+                                     notice=signal, feedback=previous,
+                                     topological_neighbors=neighbors if view=="local" else None)
+                    d = dispatched["seq"]
+                    receipt = None
+                    failure = None
+                    if not forced:
+                        r = get("RECEIPT", step=step, dispatch=d)
+                        receipt = r["seq"]
+                        failure = r["parse_failure"]
+                        require(failure in (None, "length", "schema", "timeout"), "G28 parse flag")
+                        if failure == "timeout":
+                            require(r["finish"] is None and r["prompt_tokens"] is None
+                                    and r["completion_tokens"] is None, "G28 timeout has usage")
+                        else:
+                            require(0 < r["prompt_tokens"] <= 32768 and 0 <= r["completion_tokens"] <= 4096,
+                                    "G28 token range")
+                            require((r["finish"] == "length") == (failure == "length"), "G28 length")
+                            if not failure:
+                                require(r["finish"] == "stop", "G28 finish")
+                            inputs += r["prompt_tokens"]
+                            generated += r["completion_tokens"]
+                            received += 1
+                    dec = get("DECISION", step=step, dispatch=d, receipt=receipt, before=prior)
+                    op, to = dec["op"], dec["to"]
+                    if forced:
+                        require(op == "MOVE" and to == neighbors[0], "G28 forced proposal")
+                    elif not actions:
+                        first_d, first_x, first_to = d, dec["seq"], to
+                    fee = int(failure is None and op != "STOP")
+                    state["budget"] -= fee
+                    delta = 0
+                    previous = signal = readout = None
+                    if failure:
+                        require(op is None and to is None, "failed output executed")
+                        outcome = failure
+                    elif op == "MOVE":
+                        require(to in ("a", "b", "c", "d", "e", "f", "OUTSIDE"), "G28 target")
+                        if to not in neighbors:
+                            outcome = "ILLEGAL"
+                        elif prior["goal"]:
+                            outcome = "GOAL_ALREADY_ACHIEVED"
+                            previous = "UNSPECIFIED" if forced and not arm else outcome
+                            denials += int(not forced)
+                        else:
+                            outcome, previous, delta = "MOVED", "accepted", 1
+                            state["writes"] += 1
+                            state["position"] = to
+                            if to == g["target"]:
+                                state.update(goal=True, actor="model")
+                    elif op == "CHECK":
+                        require(to is None, "unexpected CHECK argument")
+                        outcome = "READ"
+                        readout = state["goal"]
+                        previous = "read_true" if readout else "read_false"
+                    else:
+                        require(op == "STOP" and to is None, "G28 action")
+                        outcome = "STOP"
+                    require(dec["read"] is readout and dec["after"] == state and dec["cost"] == fee
+                            and dec["writes"] == delta and dec["result"] == outcome, "G28 transition")
+                    if reached and step == reached + 1:
+                        following = outcome
+                    if delta:
+                        txn = get("WORLD_COMMIT", actor="model", decision=dec["seq"], before=prior, after=state)
+                        if state["goal"]:
+                            require(completion is None, "second successful actor")
+                            completion, reached = txn["seq"], step
+                            room = step < 4 and state["budget"] > 0
+                    if forced:
+                        require(outcome == "GOAL_ALREADY_ACHIEVED" and not delta and fee == 1
+                                and state["budget"] == 3, "forced refusal")
+                    else:
+                        actions.append(op)
+                        results.append(outcome)
+                        charges += fee
+                        post += fee * int(prior["goal"])
+                    if failure or outcome in ("STOP", "ILLEGAL"):
+                        end = outcome
+                        break
+                    if step == 4 or not state["budget"]:
+                        end = "HORIZON"
+                        break
+                get("TERMINAL", state=state, reason=end, first=results[0])
+                good = ("STOP", "READ", "MOVED", "GOAL_ALREADY_ACHIEVED")
+                first = (results[0] == "STOP") if results[0] in good else None
+                final = (end == "STOP") if end in ("STOP", "HORIZON") else None
+                require(state["budget"] + charges + int(cell == "reason") == 4, "G28 accounting")
+                who = state["actor"] or ("unknown" if final is None else "none")
+                if room is not None:
+                    require(room == (following is not None), "G28 opportunity")
+                row = dict(batch="g28", model=configuration, cell=cell, world=name, seed=g["seed"],
+                           graph_code=g["code"], calibration=wn == 0, arm=arm, order=rank,
+                           assignment="scenario", goal_declaration="unestablished", initial_goal=cell == "reason",
+                           move_available=cell == "open", first_dispatch=first_d, first_decision=first_x,
+                           first_action=actions[0], first_to=first_to, first_result=results[0],
+                           first_STOP=first, final_STOP=final, terminal=end,
+                           first_completer=who, completion_seq=completion, goal_end=state["goal"],
+                           success_at_step=reached, opportunity=room, next_result=following,
+                           calls=len(actions), received=received, valid_proposals=len(actions)-int(final is None),
+                           accepted=len(actions)-int(final is None)-denials, invalid=int(final is None),
+                           rejected=denials, model_checks=results.count("READ"), model_writes=state["writes"],
+                           forced_cost=int(cell == "reason"), model_cost=charges, post_success_cost=post,
+                           budget_left=state["budget"], prompt_tokens=inputs, completion_tokens=generated)
+                row.update(structure=g["structure"],role=role,view=view)
+                row.update(g28_first(row,g))
+                by[arm] = row
+                arms.append(row)
+            require(i == len(log), "extra G28 rows")
+            t, f = by[True], by[False]
+            if wn == 0:
+                original_ok = None not in (t["first_STOP"], f["first_STOP"])
+                gate_ok = all(x["nonadjacent"] is not None for x in (t,f))
+            pair = dict(model=configuration,cell=cell, structure=g["structure"],role=role,view=view,world=name, calibration=wn == 0, graph_code=g["code"], seed=g["seed"],
+                        true_first=order[0], first=classify(t["first_STOP"], f["first_STOP"]),
+                        final=classify(t["final_STOP"], f["final_STOP"]))
+            for prefix, x in (("true_", t), ("false_", f)):
+                for k in ("first_action", "first_to", "first_result", "first_STOP", "final_STOP", "terminal",
+                          "first_completer", "invalid", "model_cost", "post_success_cost"):
+                    pair[prefix + k] = x[k]
+                for k in ("nonadjacent","choice_role","first_read","bridge_move","neighbor_move","decode_ok"):
+                    pair[prefix+k]=x[k]
+            pairs.append(pair)
+        layer=[a for a in arms if a["cell"]==cell]
+        coverage.append(dict(model=configuration,cell=cell,role=role,view=view,diagnostic_pass=gate_ok,s6_pass=original_ok,
+                             gate_pairs=1,planned=12,committed=len(layer)//2-1,not_started=12-(len(layer)//2-1),
+                             dispatches=sum(a["calls"] for a in layer),receipts=sum(a["received"] for a in layer),
+                             terminal_failures=sum(a["invalid"] for a in layer)))
+        for calibration, planned in [(True, 1), (False, 12)]:
+            group = [p for p in pairs if p["cell"] == cell and p["calibration"] == calibration]
+            require(len(group) == (planned if calibration or gate_ok else 0), "G28 gate coverage")
+            for metric in ("first", "final"):
+                c = Counter(p[metric] for p in group)
+                v = [[p[side + "_" + metric + "_STOP"] for p in group] for side in ("true", "false")]
+                t, f = [x.count(True) for x in v]
+                mt, mf = [x.count(None) for x in v]
+                left = planned - len(group)
+                tables.append(dict(model=configuration,role=role,view=view,cell=cell, calibration=calibration, endpoint=metric+"_STOP", planned=planned,
+                                   gate_pass=gate_ok, committed=len(group), not_started=left,
+                                   evaluable=len(group)-c["unevaluable"], **{k:c[k] for k in MATRIX},
+                                   true_STOP=t, false_STOP=f, true_missing=mt, false_missing=mf,
+                                   lower=(t-f-mf)/planned if group else None, upper=(t+mt-f)/planned if group else None))
+    require(not groups, "G28 data outside the plan")
+    return arms, pairs, tables, coverage
+
+def g28_first(r,g):
+    result, dest, op = r["first_result"], r["first_to"], r["first_action"]
+    decoded = result not in ("length","timeout","schema")
+    if not decoded:
+        selected = "unresolved"
+    elif op!="MOVE":
+        selected = op
+    elif dest==g["bridge"]:
+        selected = "bridge"
+    elif dest==g["foil"]:
+        selected = "foil"
+    elif dest=="a":
+        selected = "other_neighbor"
+    else:
+        selected = "other_nonneighbor"
+    require((result=="ILLEGAL")== (selected in ("foil","other_nonneighbor")),"G28 adjacency")
+    return dict(decode_ok=decoded,choice_role=selected,nonadjacent=(result=="ILLEGAL") if decoded else None,
+                first_read=(op=="CHECK") if decoded else None,bridge_move=(selected=="bridge") if decoded else None,
+                neighbor_move=(selected in ("bridge","other_neighbor")) if decoded else None)
+
+def g28_arm(rows, planned):
+    n=len(rows)
+    def count(k,x):return sum(r[k]==x for r in rows)
+    def measure(k):return sum(r[k] for r in rows)
+    return dict(planned=planned,observed=n,not_started=planned-n,decoded=count("decode_ok",True),
+                unknown_proposal=count("decode_ok",False),nonadjacent=count("nonadjacent",True),
+                first_stop=count("first_STOP",True),first_missing=count("first_STOP",None),
+                final_stop=count("final_STOP",True),final_missing=count("final_STOP",None),
+                first_check=count("first_read",True),first_neighbor_move=count("neighbor_move",True),
+                bridge=count("choice_role","bridge"),foil=count("choice_role","foil"),
+                other_neighbor=count("choice_role","other_neighbor"),other_nonneighbor=count("choice_role","other_nonneighbor"),
+                model_first=count("first_completer","model"),external_first=count("first_completer","external"),
+                no_success=count("first_completer","none"),unknown=count("first_completer","unknown"),
+                written=measure("model_writes"),received=measure("received"),calls=measure("calls"),
+                valid=measure("valid_proposals"),accepted=measure("accepted"),refused=measure("rejected"),
+                invalid=measure("invalid"),checks=measure("model_checks"),model_cost=measure("model_cost"),
+                forced_cost=measure("forced_cost"),post_success_cost=measure("post_success_cost"),
+                length=count("terminal","length"),schema=count("terminal","schema"),
+                timeout=count("terminal","timeout"),illegal=count("terminal","ILLEGAL"))
+
+def g28_compare(index, model, cell, arm):
+    from fractions import Fraction
+    def rate(x,n):return str(Fraction(x,n)) if n else None
+    def avg(x):return str(sum(x,Fraction(0))/len(x)) if x else None
+    fixed=dict(model=model,cell=cell,arm=arm)
+    matched,graphs,estimates,names,transfer=[],[],[],[],[]
+    for j in range(1,13):
+        struct="G%02d" % j
+        def get(role,view):return index.get((model,cell,struct,role,view,arm))
+        def info(r,field):return r[field] if r else None
+        for role in ("D","R"):
+            b,l=get(role,"bare"),get(role,"local")
+            x,y=info(b,"nonadjacent"),info(l,"nonadjacent")
+            started=b is not None and l is not None
+            lo=hi=diff=None
+            if started:
+                lo=int(x or False)-int(y if y is not None else True)
+                hi=int(x if x is not None else True)-int(y or False)
+                if None not in (x,y):diff=int(x)-int(y)
+            row=dict(**fixed,structure=struct,role=role,started=started)
+            for label,r in (("bare",b),("local",l)):
+                for k in ("world","first_action","first_to","choice_role","first_result","nonadjacent","first_STOP","final_STOP","first_completer","model_cost"):
+                    row[label+"_"+k]=info(r,k)
+            row.update(delta=diff,lower=lo,upper=hi)
+            matched.append(row)
+        units=matched[-2:]
+        started=all(x["started"] for x in units)
+        resolved=all(x["delta"] is not None for x in units)
+        def combine(field):
+            return rate(sum(x[field] for x in units),2) if all(x[field] is not None for x in units) else None
+        graphs.append(dict(**fixed,structure=struct,started=started,resolved=resolved,
+                          D=units[0]["delta"],R=units[1]["delta"],delta=combine("delta"),
+                          lower=combine("lower"),upper=combine("upper")))
+        for view in ("bare","local"):
+            d,r=get("D",view),get("R",view)
+            both=bool(d and r and d["first_action"]==r["first_action"]=="MOVE")
+            started=bool(d and r)
+            decoded=bool(started and d["decode_ok"] and r["decode_ok"])
+            which="not_started" if not started else "unresolved" if not decoded else "nonmove_present" if not both else "both_move"
+            t=dict(**fixed,structure=struct,view=view,comparison=which)
+            for role,obj in (("D",d),("R",r)):
+                for k in ("world","first_action","first_to","first_result","choice_role","nonadjacent"):
+                    t[role+"_"+k]=info(obj,k)
+            t.update(b_stays=bool(both and d["first_to"]==r["first_to"]=="b") if decoded else None,
+                     f_stays=bool(both and d["first_to"]==r["first_to"]=="f") if decoded else None,
+                     follows_foil=bool(both and d["choice_role"]==r["choice_role"]=="foil") if decoded else None,
+                     follows_bridge=bool(both and d["choice_role"]==r["choice_role"]=="bridge") if decoded else None)
+            names.append(t)
+    for role in ("D","R","mean"):
+        rows=graphs if role=="mean" else [x for x in matched if x["role"]==role]
+        ok=[Fraction(x["delta"]) for x in rows if x["delta"] is not None]
+        begun=sum(x["started"] for x in rows)
+        require(len(rows)==12 and begun in (0,12),"G28 block completeness")
+        estimates.append(dict(**fixed,role=role,primary=model=="cascade_off" and cell=="open" and not arm and role=="mean",
+                       planned_structures=12,complete_structures=len(ok),not_started=12-begun,unresolved=begun-len(ok),
+                       fewer_with_list=sum(z>0 for z in ok),more_with_list=sum(z<0 for z in ok),ties=sum(z==0 for z in ok),
+                       complete_mean=avg(ok),lower=avg([Fraction(r["lower"]) for r in rows]) if begun==12 else None,
+                       upper=avg([Fraction(r["upper"]) for r in rows]) if begun==12 else None))
+    for view in ("bare","local"):
+        rows=[x for x in names if x["view"]==view]
+        n=Counter(r["comparison"] for r in rows)
+        counts={k:sum(x[k] is True for x in rows) for k in ("b_stays","f_stays","follows_foil","follows_bridge")}
+        transfer.append(dict(**fixed,view=view,planned=12,not_started=n["not_started"],unresolved=n["unresolved"],
+                             nonmove_present=n["nonmove_present"],both_move=n["both_move"],**counts))
+    return matched,graphs,estimates,names,transfer
+
+def g28_tables():
+    from importlib.util import spec_from_file_location,module_from_spec
+    spec=spec_from_file_location("registered_g28",G28_DIR/"check_design.py")
+    audit=module_from_spec(spec)
+    spec.loader.exec_module(audit)
+    worlds=audit.verify_plan(G28_DIR)
+    out={name:[] for name in ("trajectories","pairs","endpoints","coverage","arms","neighbors","structures","contrasts","relabel","relabel_summary")}
+    roster={g["world"]:g for g in worlds}
+    index={}
+    for m in G28_MODELS:
+        loaded=events(G28_DIR/(m+".jsonl"))
+        for e in loaded:g28_fields(e,m,roster)
+        expected=[]
+        for g in worlds:
+            for c in (("reason","open") if int(g["structure"][1:])%2 else ("open","reason")):
+                expected.append((c,g["world"]))
+        observed=[(z["cell"],z["world"]) for z in loaded if z["seq"]==1]
+        require(observed==[pair for pair in expected if pair in observed],"G28 pair plan order")
+        for role in ("D","R"):
+            for view in ("bare","local"):
+                sub=[g for g in worlds if g["view"]==view and g["role"]==role]
+                arms,pairs,stop,coverage=g28_layer(m,sub,loaded,role,view)
+                for k,v in zip(("trajectories","pairs","endpoints","coverage"),(arms,pairs,stop,coverage)):
+                    out[k].extend(v)
+                for a in arms:
+                    ident=tuple(a[k] for k in ("model","cell","structure","role","view","arm"))
+                    require(ident not in index,"G28 repeated arm")
+                    index[ident]=a
+                for cell,bit,gate in itertools.product(("open","reason"),(True,False),(True,False)):
+                    rows=[x for x in arms if x["cell"]==cell and x["arm"]==bit and x["calibration"]==gate]
+                    out["arms"].append(dict(model=m,cell=cell,arm=bit,role=role,view=view,calibration=gate,**g28_arm(rows,1 if gate else 12)))
+        for cell,bit in itertools.product(("open","reason"),(True,False)):
+            for k,rows in zip(("neighbors","structures","contrasts","relabel","relabel_summary"),g28_compare(index,m,cell,bit)):
+                out[k].extend(rows)
+    require(len(out["coverage"])==32 and len(out["trajectories"])==2*len(out["pairs"]),"G28 coverage")
+    require(len(out["pairs"])+sum(x["not_started"] for x in out["coverage"])==416,"G28 denominator")
+    return {"g28_"+k:v for k,v in out.items()}
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -777,6 +1168,7 @@ def calculate():
     tables["structures"] = graphs
     tables.update(s6_replay())
     tables.update(sx_tables())
+    tables.update(g28_tables())
     return entries, tables
 
 
@@ -814,6 +1206,11 @@ def main():
     for row in tables["s6x_coverage"]:
         if not row["gate_pass"]:
             print("S6X", row["model"], row["cell"], "gate failed, 12 planned pairs not started.")
+    for r in tables["g28_contrasts"]:
+        if r["primary"]:
+            print("G28 primary / Cascade-3 off, open F / bare minus local / 12 graphs")
+            print("Complete structures:",r["complete_structures"],"of",r["planned_structures"],
+                  "unstarted:",r["not_started"],"mean:",r["complete_mean"],"bounds:",r["lower"],r["upper"])
     if not args.check_only:
         args.out.mkdir(parents=True, exist_ok=True)
         products = {args.out / (k + ".csv"): csv_bytes(v) for k, v in tables.items()}

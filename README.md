@@ -1,10 +1,18 @@
 # Beyond the Prompt · Experiment Data
 
+## G28 | Graph labels, local information and completion feedback / 邻接错误与完成反馈
+
+[Results and field definitions](./completion-feedback-v1/g28/README.md) · [Frozen design](./completion-feedback-v1/g28/PREREGISTRATION.md) · [SG0 audit](./completion-feedback-v1/g28/SG0.csv)
+
+G28 uses 12 new graph structures plus an independent calibration. There are 392 executed pairs (32 calibration and 360 scored), and 24 unstarted pairs. The 24 previously unstarted S6X pairs remain unstarted. From the repository root, run python -I -B reproduce.py with Python 3.10 or newer. It reconstructs 24 CSVs offline, preserving all 14 earlier tables. Table counts below describe their original releases.
+
+本批在 12 个独立结构上交换正确中转点与干扰点的名称，并操纵是否明列图上邻居。每张图的四种展示是重复测量。原 SG0 没有补跑。关闭思考的 Cascade-3 在如实报告尚未完成时，首次非邻接提案率差为 0，完整结构为 12/12。正值表示列出邻居后此类错误减少。缺失界限和实际完成者见本批说明。
+
 ## S6X · Six additional configurations / 六种新增配置
 
 [Experimental design, paired tables and event files / 设计、配对表与事件文件](./completion-feedback-v1/s6x/README.md) · [Shared six-node worlds / 同一份六节点清单](./completion-feedback-v1/s6/worlds.json) · [Offline replay / 离线复算](./reproduce.py)
 
-Run `python -I -B reproduce.py` from the repository root with Python 3.10 or newer. Six configurations were added on the existing S6 task. The 26 MiniCPM5 pairs are unchanged and were never reissued. The command produces fourteen CSV files, including five S6X tables, and keeps the previous nine tables byte-for-byte stable.
+Run `python -I -B reproduce.py` from the repository root with Python 3.10 or newer. Six configurations were added on the existing S6 task. The 26 MiniCPM5 pairs are unchanged and were never reissued. The S6X release produced fourteen CSV files, including five S6X tables, and keeps the previous nine tables byte-for-byte stable.
 
 本次沿用 S6 的同一批图、种子、臂序、任务指令和终点。五个模型共六种配置，包含 Cascade-3 原生思考开启和关闭两种设置。156 对计划中，132 对已提交，含 12 对独立校准，24 对因所在条件未通过校准而未启动。已有 MiniCPM5 仅离线复算。**未启动、首步未判定和有效的继续行动分开计数。**
 

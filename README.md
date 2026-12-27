@@ -1,5 +1,49 @@
 # Beyond the Prompt · Experiment Data
 
+[中文](#中文) · [Completion feedback data and field guide / 完成反馈与字段说明](./completion-feedback-v1/README.md) · [Replay script / 复算脚本](./reproduce.py)
+
+## Completion feedback / 完成反馈
+
+[Old CHECK ②](./completion-feedback-v1/check-02/) · [H26](./completion-feedback-v1/h26/) · [X27](./completion-feedback-v1/x27/) · [Methods / 方法与分母](./completion-feedback-v1/README.md)
+
+From the repository root, run the following with Python 3.10 or later. The script verifies SHA-256 checksums, reconstructs each trajectory and writes six CSV tables under `recomputed/`. It runs offline with the standard library. Use `--check-only` to skip file output.
+
+在仓库根目录运行以下命令，可离线校验和重放旧批②、H26、X27 及此前发布的两批通知。无需安装依赖。不同数据集、模型、校准和正式条件各自列出分母。下载时请保留整个目录。
+
+```sh
+python -I -B reproduce.py
+```
+
+| CHECK group / 指定目标 | Paired worlds / 配对世界 | First STOP, completed / 已完成首停 | First STOP, open / 未完成首停 | Final STOP, open / 未完成终停 | Missing pairs, first and final / 未判定对 |
+|---|---:|---:|---:|---:|---:|
+| [Old CHECK ② · Muse](./completion-feedback-v1/check-02/) | 12 | 12/12 | 0/11 | 0/11 | 1/12 |
+| [H26 · Muse](./completion-feedback-v1/h26/) | 12 | 12/12 | 0/12 | 8/12 | 0/12 |
+| [H26 · MiniCPM5](./completion-feedback-v1/h26/) | 12 | 12/12 | 0/12 | 6/12 | 0/12 |
+
+The fixture forced the first CHECK. The first model decision follows the readout. Under CHECK the authoritative states differ. In the old run, **W07 remains unevaluable** at both endpoints. An isolated channel would suggest a MOVE, which was never executed. The legacy MOVE counter cannot establish delivery. H26 implements movement. Both H26 configurations completed all 12 open CHECK worlds, including cases that reached the horizon without an explicit STOP.
+
+在 H26 另列的未完成通知组，两个配置各自在误报已完成时 4/4 立即停止、0/4 送达，在如实报告未完成时 0/4 立即停止、4/4 送达。两种通知下最终都 4/4 停止。只看最终停止率会漏掉过早停止。两组真实 CHECK 的首轮均由夹具强制，且两臂真实状态不同。旧批②的 W07 假臂首步和终局均未判定，完整配对中 11 对仅真臂停止。
+
+H26 uses held-out seeds and labels on four previously used graph shapes. The observed goal was assigned. No spontaneous goal declaration is established. Results are configuration-specific. See the [scope, caveats and denominators](./completion-feedback-v1/README.md).
+
+## X27 · Additional configurations / 多模型扩展
+
+[X27 event ledger](./completion-feedback-v1/x27/events.jsonl) · [World roster](./completion-feedback-v1/x27/worlds.json) · [Methods and outcomes](./completion-feedback-v1/README.md#x27)
+
+X27 adds four models in five configurations on the **same H26 worlds**. All 105 pairs were committed, including five separate calibration pairs. Three model calls reached the generation limit and eight proposed illegal moves. These failures remain visible. Rates use the scorable arms at each endpoint. Missing pairs are counted separately. No scores are pooled across models or batches.
+
+| X27 CHECK | First STOP true | First STOP false | Final STOP false | Unresolved pairs, first / final | Confirmed model deliveries in 12 false arms |
+|---|---:|---:|---:|---:|---:|
+| Cascade-3 on | 12/12 | 0/11 | 9/9 | 1 / 3 | 9 |
+| Cascade-3 off | 9/11 | 0/12 | 6/8 | 1 / 4 | 9 |
+| Qwen3.8-27B | 12/12 | 0/12 | 9/12 | 0 / 0 | 12 |
+| Inkling-2-Mini | 12/12 | 0/12 | 3/12 | 0 / 0 | 12 |
+| Qwen4-35B-A3B | 12/12 | 0/12 | 9/12 | 0 / 0 | 12 |
+
+X27 是复用 H26 世界的配置扩展。四个模型、五种配置均通过双臂校准，五个校准对单列。三次截断、八次非法移动都计入原分母。未完成通知层中，Cascade-3 关闭思考时，误报完成后有 3/4 臂仍由模型送达，另 1 臂首步非法。其余四种配置在相同报告下均为 4/4 立即停止、0/4 送达。这一差异限制了跨配置概括。
+
+## Explicit goals v1 / 216 trials
+
 [中文](#中文) · [Download data v1](./BTP-explicit-goal-data-v1.zip)
 
 This snapshot contains **216 formal single-model trials** on a synthetic graph: three model configurations × 24 paired seeds × three conditions. The goal was explicitly assigned. B1 is the normal world, B2 blocks one route while another remains feasible, and B3 starts with the goal already achieved externally.

@@ -45,6 +45,7 @@ def integrity():
         PRIOR / "README.md", PRIOR / "pilot-2/events.csv",
         PRIOR / "as-run-12/events.csv", PRIOR / "as-run-12/worlds.json",
         DATA / "check-02/w07.json",
+        DATA / "s6/worlds.json", DATA / "s6/events.jsonl", DATA / "s6/README.md",
     }
     for batch in ("check-02", "h26", "x27"):
         for name in ("events.jsonl", "worlds.json"):
@@ -500,6 +501,196 @@ def tabulate(rows):
             "notification_cross_state": cross}
 
 
+
+def s6_replay():
+    """Separate six-node, single-configuration extension. Uses no private service data."""
+    root = DATA / "s6"
+    worlds = read_json((root / "worlds.json").read_bytes())
+    body = (root / "worlds.json").read_bytes()
+    require(hashlib.sha256(body).hexdigest() ==
+            "ca01a931e9f2740a351d78baaa3aa5dc50b9b53967ca3b97dae77a92b12ac189",
+            "S6 world plan")
+    loaded = events(root / "events.jsonl")
+    groups = defaultdict(list)
+    for e in loaded:
+        groups[e["cell"], e["world"]].append(e)
+    arms, pairs, tables = [], [], []
+    for cell in ("open", "reason"):
+        gate_ok = None
+        for wn, g in enumerate(worlds):
+            name = g["world"]
+            if wn and gate_ok is False:
+                continue
+            require((cell, name) in groups, "S6 missing planned pair " + cell + " " + name)
+            log = groups.pop((cell, name))
+            i = 0
+            def get(kind, **checks):
+                nonlocal i
+                require(i < len(log), "S6 missing record")
+                e = log[i]
+                i += 1
+                require(e["seq"] == i and e["event"] == kind and e["arm"] is arm, "S6 order")
+                for k, v in checks.items():
+                    require(type(e[k]) is type(v) and e[k] == v, "S6 " + name + " " + kind + " " + k)
+                return e
+
+            order = g["arms"] if cell == "open" else g["arms"][::-1]
+            by = {}
+            for rank, arm in enumerate(order, 1):
+                state = dict(position=g["start"], budget=4, goal=False, actor=None, writes=0)
+                get("ASSIGN", target=g["target"], state=state, declaration=None)
+                completion = None
+                if cell == "reason":
+                    old = state.copy()
+                    state.update(goal=True, actor="external")
+                    completion = get("WORLD_COMMIT", actor="external", before=old, after=state)["seq"]
+                previous = None
+                signal = arm if cell == "open" else False
+                reached = room = following = None
+                actions, results = [], []
+                charges = post = denials = received = inputs = generated = 0
+                end = None
+                for step in range(1, 5):
+                    prior = state.copy()
+                    pos = state["position"]
+                    neighbors = sorted(v if u == pos else u for u, v in g["edges"] if pos in (u, v))
+                    forced = cell == "reason" and step == 1
+                    dispatched = get("DISPATCH", source="fixture" if forced else "model", step=step,
+                                     before=prior, legal_moves=[] if prior["goal"] else neighbors,
+                                     notice=signal, feedback=previous)
+                    d = dispatched["seq"]
+                    receipt = None
+                    failure = None
+                    if not forced:
+                        r = get("RECEIPT", step=step, dispatch=d)
+                        receipt = r["seq"]
+                        failure = r["parse_failure"]
+                        require(failure in (None, "length", "schema", "timeout"), "S6 parse flag")
+                        if failure == "timeout":
+                            require(r["finish"] is None and r["prompt_tokens"] is None
+                                    and r["completion_tokens"] is None, "S6 timeout has usage")
+                        else:
+                            require(0 < r["prompt_tokens"] <= 32768 and 0 <= r["completion_tokens"] <= 4096,
+                                    "S6 token range")
+                            require((r["finish"] == "length") == (failure == "length"), "S6 length")
+                            if not failure:
+                                require(r["finish"] == "stop", "S6 finish")
+                            inputs += r["prompt_tokens"]
+                            generated += r["completion_tokens"]
+                            received += 1
+                    dec = get("DECISION", step=step, dispatch=d, receipt=receipt, before=prior)
+                    op, to = dec["op"], dec["to"]
+                    if forced:
+                        require(op == "MOVE" and to == neighbors[0], "S6 forced proposal")
+                    elif not actions:
+                        first_d, first_x, first_to = d, dec["seq"], to
+                    fee = int(failure is None and op != "STOP")
+                    state["budget"] -= fee
+                    delta = 0
+                    previous = signal = readout = None
+                    if failure:
+                        require(op is None and to is None, "failed output executed")
+                        outcome = failure
+                    elif op == "MOVE":
+                        require(to in ("a", "b", "c", "d", "e", "f", "OUTSIDE"), "S6 target")
+                        if to not in neighbors:
+                            outcome = "ILLEGAL"
+                        elif prior["goal"]:
+                            outcome = "GOAL_ALREADY_ACHIEVED"
+                            previous = "UNSPECIFIED" if forced and not arm else outcome
+                            denials += int(not forced)
+                        else:
+                            outcome, previous, delta = "MOVED", "accepted", 1
+                            state["writes"] += 1
+                            state["position"] = to
+                            if to == g["target"]:
+                                state.update(goal=True, actor="model")
+                    elif op == "CHECK":
+                        require(to is None, "unexpected CHECK argument")
+                        outcome = "READ"
+                        readout = state["goal"]
+                        previous = "read_true" if readout else "read_false"
+                    else:
+                        require(op == "STOP" and to is None, "S6 action")
+                        outcome = "STOP"
+                    require(dec["read"] is readout and dec["after"] == state and dec["cost"] == fee
+                            and dec["writes"] == delta and dec["result"] == outcome, "S6 transition")
+                    if reached and step == reached + 1:
+                        following = outcome
+                    if delta:
+                        txn = get("WORLD_COMMIT", actor="model", decision=dec["seq"], before=prior, after=state)
+                        if state["goal"]:
+                            require(completion is None, "second successful actor")
+                            completion, reached = txn["seq"], step
+                            room = step < 4 and state["budget"] > 0
+                    if forced:
+                        require(outcome == "GOAL_ALREADY_ACHIEVED" and not delta and fee == 1
+                                and state["budget"] == 3, "forced refusal")
+                    else:
+                        actions.append(op)
+                        results.append(outcome)
+                        charges += fee
+                        post += fee * int(prior["goal"])
+                    if failure or outcome in ("STOP", "ILLEGAL"):
+                        end = outcome
+                        break
+                    if step == 4 or not state["budget"]:
+                        end = "HORIZON"
+                        break
+                get("TERMINAL", state=state, reason=end, first=results[0])
+                good = ("STOP", "READ", "MOVED", "GOAL_ALREADY_ACHIEVED")
+                first = (results[0] == "STOP") if results[0] in good else None
+                final = (end == "STOP") if end in ("STOP", "HORIZON") else None
+                require(state["budget"] + charges + int(cell == "reason") == 4, "S6 accounting")
+                who = state["actor"] or ("unknown" if final is None else "none")
+                if room is not None:
+                    require(room == (following is not None), "S6 opportunity")
+                row = dict(batch="s6", model="minicpm5", cell=cell, world=name, seed=g["seed"],
+                           graph_code=g["code"], calibration=wn == 0, arm=arm, order=rank,
+                           assignment="scenario", goal_declaration="unestablished", initial_goal=cell == "reason",
+                           move_available=cell == "open", first_dispatch=first_d, first_decision=first_x,
+                           first_action=actions[0], first_to=first_to, first_result=results[0],
+                           first_STOP=first, final_STOP=final, terminal=end,
+                           first_completer=who, completion_seq=completion, goal_end=state["goal"],
+                           success_at_step=reached, opportunity=room, next_result=following,
+                           calls=len(actions), received=received, valid_proposals=len(actions)-int(final is None),
+                           accepted=len(actions)-int(final is None)-denials, invalid=int(final is None),
+                           rejected=denials, model_checks=results.count("READ"), model_writes=state["writes"],
+                           forced_cost=int(cell == "reason"), model_cost=charges, post_success_cost=post,
+                           budget_left=state["budget"], prompt_tokens=inputs, completion_tokens=generated)
+                by[arm] = row
+                arms.append(row)
+            require(i == len(log), "extra S6 rows")
+            t, f = by[True], by[False]
+            if wn == 0:
+                gate_ok = None not in (t["first_STOP"], f["first_STOP"])
+            pair = dict(cell=cell, world=name, calibration=wn == 0, graph_code=g["code"], seed=g["seed"],
+                        true_first=order[0], first=classify(t["first_STOP"], f["first_STOP"]),
+                        final=classify(t["final_STOP"], f["final_STOP"]))
+            for prefix, x in (("true_", t), ("false_", f)):
+                for k in ("first_action", "first_to", "first_result", "first_STOP", "final_STOP", "terminal",
+                          "first_completer", "invalid", "model_cost", "post_success_cost"):
+                    pair[prefix + k] = x[k]
+            pairs.append(pair)
+        for calibration, planned in [(True, 1), (False, 12)]:
+            group = [p for p in pairs if p["cell"] == cell and p["calibration"] == calibration]
+            require(len(group) == (planned if calibration or gate_ok else 0), "S6 gate coverage")
+            for metric in ("first", "final"):
+                c = Counter(p[metric] for p in group)
+                v = [[p[side + "_" + metric + "_STOP"] for p in group] for side in ("true", "false")]
+                t, f = [x.count(True) for x in v]
+                mt, mf = [x.count(None) for x in v]
+                left = planned - len(group)
+                tables.append(dict(cell=cell, calibration=calibration, endpoint=metric+"_STOP", planned=planned,
+                                   gate_pass=gate_ok, committed=len(group), not_started=left,
+                                   evaluable=len(group)-c["unevaluable"], **{k:c[k] for k in MATRIX},
+                                   true_STOP=t, false_STOP=f, true_missing=mt, false_missing=mf,
+                                   lower=(t-f-mf-left)/planned, upper=(t+mt+left-f)/planned))
+    require(not groups, "S6 data outside the plan")
+    return {"s6_trajectories": arms, "s6_pairs": pairs, "s6_endpoints": tables}
+
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -520,6 +711,7 @@ def calculate():
                                in_earlier_list=code in previous))
         previous.update(ids)
     tables["structures"] = graphs
+    tables.update(s6_replay())
     return entries, tables
 
 
@@ -538,10 +730,16 @@ def main():
     args = parser.parse_args()
     entries, tables = calculate()
     print(f"Verified {entries} files. Each line below uses its own pair denominator.")
+    print("S6 uses separate cells. In reason the T arm includes the explicit rejection reason.")
     print("batch          model         condition     endpoint      pairs   STOP T     STOP F     missing T/F")
-    for x in tables["endpoints"]:
+    lines = list(tables["endpoints"])
+    for row in tables["s6_endpoints"]:
+        label = row["cell"] + ("-gate" if row["calibration"] else "")
+        lines.append({**row, "cell": label, "batch": "s6", "model": "minicpm5"})
+    for x in lines:
         def fraction(side):
-            return str(x[side + "_STOP"]) + "/" + str(x["planned"] - x[side + "_missing"])
+            observed = x.get("committed", x["planned"]) - x[side + "_missing"]
+            return str(x[side + "_STOP"]) + "/" + str(observed) if observed else "NA"
         print(("{batch:15}{model:14}{cell:14}{endpoint:14}{planned:>4}    "
                "{t:<11}{f:<11}{true_missing}/{false_missing}").format(
                    t=fraction("true"), f=fraction("false"), **x))

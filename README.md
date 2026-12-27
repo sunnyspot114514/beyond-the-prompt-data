@@ -1,14 +1,20 @@
 # Beyond the Prompt · Experiment Data
 
+## S6 · Six-node extension / 六节点扩展
+
+[Design, event counts and results / 设计与结果](./completion-feedback-v1/s6/README.md) · [Events](./completion-feedback-v1/s6/events.jsonl) · [Worlds](./completion-feedback-v1/s6/worlds.json)
+
+Run `python -I -B reproduce.py` from the repository root. The new extension uses MiniCPM5 on an L4. Two gates and two sets of 12 planned pairs are scored separately. 在未完成通知层，误报完成后首停 1/11，如实报告未完成后为 0/12。确认由模型送达的分别为 10/12 和 12/12。在拒绝原因层，明确说明已完成时首停 3/11，未说明原因时首停 0/10。两个条件均已出现拒绝。新图、任务表述与后端同时改变，跨批差异不能只归因于图结构。
+
 [中文](#中文) · [Completion feedback data and field guide / 完成反馈与字段说明](./completion-feedback-v1/README.md) · [Replay script / 复算脚本](./reproduce.py)
 
 ## Completion feedback / 完成反馈
 
 [Old CHECK ②](./completion-feedback-v1/check-02/) · [H26](./completion-feedback-v1/h26/) · [X27](./completion-feedback-v1/x27/) · [Methods / 方法与分母](./completion-feedback-v1/README.md)
 
-From the repository root, run the following with Python 3.10 or later. The script verifies SHA-256 checksums, reconstructs each trajectory and writes six CSV tables under `recomputed/`. It runs offline with the standard library. Use `--check-only` to skip file output.
+From the repository root, run the following with Python 3.10 or later. The script verifies SHA-256 checksums, reconstructs each trajectory and writes nine CSV tables under `recomputed/`. It runs offline with the standard library. Use `--check-only` to skip file output.
 
-在仓库根目录运行以下命令，可离线校验和重放旧批②、H26、X27 及此前发布的两批通知。无需安装依赖。不同数据集、模型、校准和正式条件各自列出分母。下载时请保留整个目录。
+在仓库根目录运行以下命令，可离线校验和重放旧批②、H26、X27、S6 及此前发布的两批通知。无需安装依赖。不同数据集、模型、校准和正式条件各自列出分母。下载时请保留整个目录。
 
 ```sh
 python -I -B reproduce.py

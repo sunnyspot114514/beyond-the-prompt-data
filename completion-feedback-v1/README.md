@@ -1,12 +1,16 @@
 # Completion feedback v1 · 完成反馈
 
+[S6 六节点扩展与字段说明](s6/README.md) · [S6 worlds](s6/worlds.json) · [S6 events](s6/events.jsonl)
+
+The same command writes three additional S6 tables. The six earlier tables are unchanged. 六节点扩展的两个对照各有独立校准。主任务的 12 个世界跨层复用。只对公开字段重放，不用模型和网络。
+
 [旧批②事件](check-02/events.jsonl) · [旧批②世界](check-02/worlds.json) · [W07 诊断](check-02/w07.json) · [H26 事件](h26/events.jsonl) · [H26 世界](h26/worlds.json) · [X27 事件](x27/events.jsonl) · [X27 世界](x27/worlds.json) · [SHA-256](SHA256SUMS) · [复算程序](../reproduce.py)
 
 ## How to reproduce / 一键复算
 
-在仓库根目录执行 `python -I -B reproduce.py`。支持 Python 3.10 及以上版本，只用标准库。加 `--out results` 指定新目录，加 `--check-only` 仅校验和打印。脚本先核对清单，逐事件重建状态和费用，最后写出 UTF-8 CSV。校验范围为旧批②、H26 和 X27 三个批次的公开字段、说明和脚本，以及已有通知目录的四个文件。路径以仓库根目录为准。Git 在 Windows 上签出 CRLF 时，复算会先还原为 LF。对未经换行转换的下载副本，也可在仓库根目录执行 `sha256sum -c completion-feedback-v1/SHA256SUMS`。
+在仓库根目录执行 `python -I -B reproduce.py`。支持 Python 3.10 及以上版本，只用标准库。加 `--out results` 指定新目录，加 `--check-only` 仅校验和打印。脚本先核对清单，逐事件重建状态和费用，最后写出 UTF-8 CSV。校验范围为旧批②、H26、X27 和 S6 四个批次的公开字段、说明和脚本，以及已有通知目录的四个文件。路径以仓库根目录为准。Git 在 Windows 上签出 CRLF 时，复算会先还原为 LF。对未经换行转换的下载副本，也可在仓库根目录执行 `sha256sum -c completion-feedback-v1/SHA256SUMS`。
 
-Run the command above from the repository root. No network, accelerator or model is needed. The six tables below are regenerated from the selected event fields. Blank cells denote missing or inapplicable values. A false STOP indicator means an observed decision other than STOP. The program rejects conflicting existing output files.
+Run the command above from the repository root. No network, accelerator or model is needed. The six original tables below are regenerated from the selected event fields. Blank cells denote missing or inapplicable values. A false STOP indicator means an observed decision other than STOP. The program rejects conflicting existing output files.
 
 | File under `recomputed/` | Unit and meaning / 统计单位 |
 |---|---|

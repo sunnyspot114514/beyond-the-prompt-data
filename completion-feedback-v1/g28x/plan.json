@@ -1,0 +1,45 @@
+{
+  "configurations": {
+    "inkling": {
+      "kwargs": {
+        "reasoning_effort": "low"
+      },
+      "quantization": "IQ4_NL",
+      "repo": "ggml-org/Inkling-2-Mini-GGUF",
+      "revision": "0bdc580634ceac4c4d921f452777bf44228de9af"
+    },
+    "qwen4": {
+      "kwargs": {
+        "enable_thinking": true,
+        "reasoning_effort": "low"
+      },
+      "quantization": "UD-Q4_K_M",
+      "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad"
+    }
+  },
+  "design_sha256": "839cfa110e27a69d7882142eeb50174880cad45f85ab0540334fc0beac1eeef4",
+  "execution_sha256": "954fa9f22cb5dd5b80a1d0010cc075c56ca3c096f7427c8600a5715efab4318a",
+  "order": [
+    "qwen4",
+    "inkling"
+  ],
+  "planned_per_config": {
+    "calibrations": 8,
+    "main": 96
+  },
+  "primary": "Open F risk of first nonadjacent MOVE, bare minus local, equal D/R weight within structure. Separate estimate per added model.",
+  "roster_sha256": "80984fb08294958a5d1351254f0317acb018ac76f715c61552db38f536d8c6c4",
+  "sampling": {
+    "context": 32768,
+    "max_steps": 4,
+    "max_tokens": 4096,
+    "temperature": 0,
+    "timeout": 360,
+    "top_p": 1
+  },
+  "sealed_utc": "2026-12-27T22:12:45.509182+00:00",
+  "source": "a0e356282836911d4689e77a065a36c5fd84cf17",
+  "stage": "G28X",
+  "version": 1
+}

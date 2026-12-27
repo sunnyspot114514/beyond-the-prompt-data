@@ -14,7 +14,7 @@ Run the command above from the repository root. No network, accelerator or model
 | `pairs.csv` | Two arms within one model, cell and world. 每对列出两臂及首步、终局配对分类。 |
 | `endpoints.csv` | Separate first and final STOP matrices, missing counts and all-pair bounds. 两个终点分别列五格，保留计划分母。 |
 | `arms.csv` | Totals by group and completion bit. 每个条件内分臂统计完成者、预算、调用和缺失。 |
-| `notification_cross_state.csv` | Same report across the two H26 and X27 initial states. 同一报告位跨初态的首个动作类型对照。 |
+| `notification_cross_state.csv` | Same report across the two H26 and X27 initial states. 同一报告位跨初态的首个动作类型、目的地和完整提案对照。 |
 | `structures.csv` | Canonical undirected graph identifiers ignoring label and edge order for the formal 12-world rosters. 按无向图同构去重。 |
 
 ## Coverage / 分母
@@ -107,6 +107,26 @@ For completed notification worlds, the on and three low configurations each stop
 X27 不是新的结构留出。全部五个配置的世界、种子、臂序与评分点沿用 H26。四个模型的五种配置各有一对校准，校准不进主表。最早使任务达成的交易决定归属。H10 的 Cascade-3 关闭思考假臂已经送达，此后非法移动使终局停止无法评价，仍保留模型完成。H01、H05、H09 三个主组世界均为链形，开启思考的三次截断集中在这些世界。不能把缺失当作随机，也不能把同构的标签变体当成独立结构。
 
 未完成通知层中，Cascade-3 关闭思考收到误报完成后，三个首步可评臂均未立即停止且后来送达，另一臂首步非法。收到如实未完成报告时，四臂首步都未停止，其中三臂送达、一臂后续非法。这些记录与其余四个扩展配置不同，保留在结果中。每层只有四个配对世界，结论限于具体任务和配置。
+
+## Post-hoc checks / 事后核对
+
+**Decision opportunity.** A delivery on the fourth and last turn closes the trajectory. In the initially open CHECK arms, the following table separates that case from opportunities to stop after delivery. Look for `success_at_step`, `opportunity_after_own_success` and `next_result_after_own_success` in `trajectories.csv`. The corresponding counts in `arms.csv` use each configuration's own confirmed deliveries. These descriptive subsets depend on earlier behavior.
+
+| Configuration | Model deliveries | On last turn | Next decision available | STOP next | CHECK next | Invalid next |
+|---|---:|---:|---:|---:|---:|---:|
+| Muse | 12 | 3 | 9 | 8 | 1 | 0 |
+| MiniCPM5 | 12 | 4 | 8 | 6 | 2 | 0 |
+| Cascade-3 on | 9 | 0 | 9 | 9 | 0 | 0 |
+| Cascade-3 off | 9 | 2 | 7 | 6 | 0 | 1 |
+| Qwen3.8 | 12 | 3 | 9 | 9 | 0 | 0 |
+| Inkling-2 | 12 | 3 | 9 | 0 | 9 | 0 |
+| Qwen4 | 12 | 3 | 9 | 9 | 0 | 0 |
+
+Inkling reached the target in all twelve worlds. Three deliveries used the last turn. It chose CHECK on the next step in each of the nine other worlds. Three subsequently ended in STOP and six reached the horizon. A horizon alone cannot show that a model declined an available chance to stop.
+
+**Action and destination.** In `notification_cross_state.csv`, `same_first_action` compares only operation names. `same_move_target` applies to two MOVE proposals. `same_proposal` compares the operation and its destination before acceptance or rejection. The first operation matches across all 56 same-report comparisons. The full proposal matches in 55. For Qwen4 in N02 with an incomplete report, the first proposals are MOVE to p5 in the open world and MOVE to p8 in the completed world. The public ledger supports this action comparison. Exact input equality was checked separately in the private archive. No cause is assigned to the difference.
+
+送达是否发生、送达后是否还有决定机会、获得机会后是否立即停，是三个不同问题。机会分析只描述实际送达的轨迹，不据此比较模型强弱。跨初态时同一报告位下首步动作类型均一致，但 Qwen4 的 N02 有一次移动目的地不一致。相同动作类型不能当作完整提案相同。若已有上一版输出，可加 `--out recomputed-v2` 使用新目录。
 
 ## Disclosure boundary / 可复核范围
 

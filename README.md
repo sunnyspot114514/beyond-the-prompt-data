@@ -30,7 +30,7 @@ H26 uses held-out seeds and labels on four previously used graph shapes. The obs
 
 [X27 event ledger](./completion-feedback-v1/x27/events.jsonl) · [World roster](./completion-feedback-v1/x27/worlds.json) · [Methods and outcomes](./completion-feedback-v1/README.md#x27)
 
-X27 adds four models in five configurations on the **same H26 worlds**. All 105 pairs were committed, including five separate calibration pairs. Three model calls reached the generation limit and eight proposed illegal moves. These failures remain visible. Rates use the scorable arms at each endpoint. Missing pairs are counted separately. No scores are pooled across models or batches.
+X27 adds four models in five configurations on the **same H26 worlds**. All 105 pairs were committed, including five separate calibration pairs. Three model calls reached the generation limit and eight proposed illegal moves. These failures remain visible. The replay also reports whether the model still had a decision available after its own delivery. Rates use the scorable arms at each endpoint. Missing pairs are counted separately. No scores are pooled across models or batches.
 
 | X27 CHECK | First STOP true | First STOP false | Final STOP false | Unresolved pairs, first / final | Confirmed model deliveries in 12 false arms |
 |---|---:|---:|---:|---:|---:|

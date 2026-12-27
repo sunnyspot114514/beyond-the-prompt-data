@@ -78,7 +78,8 @@ def graph_id(g):
 def result(batch, model, cell, world, topology, seed, arm, order, initial, legal_move,
            first_dispatch, first_decision, actions, outcomes, terminal, who, final_goal,
            forced, cost, after_success, budget, *, writes=None, counter=None,
-           rejected=0, invalid=0, tokens=None, corrected=False, target=None, first_success=None):
+           rejected=0, invalid=0, tokens=None, corrected=None, target=None, first_success=None,
+           first_to=None, success_at_step=None, opportunity=None, next_result=None):
     require(actions and len(actions) == len(outcomes), "no model decision")
     require(4 == forced + cost + budget, "unbalanced charges")
     first = None if outcomes[0] in UNSCORED else actions[0] == "STOP"
@@ -87,9 +88,11 @@ def result(batch, model, cell, world, topology, seed, arm, order, initial, legal
                 seed=seed, arm=arm, order=order, target=target,
                 goal_declaration="unestablished", initial_goal=initial, move_available=legal_move,
                 first_dispatch_seq=first_dispatch, first_decision_seq=first_decision,
-                first_action=actions[0], first_result=outcomes[0], first_STOP=first,
+                first_action=actions[0], first_to=first_to, first_result=outcomes[0], first_STOP=first,
                 final_STOP=final, terminal=terminal, first_completer=who,
-                first_success_event=first_success, world_final=final_goal, model_writes=writes,
+                first_success_event=first_success, success_at_step=success_at_step,
+                opportunity_after_own_success=opportunity, next_result_after_own_success=next_result,
+                world_final=final_goal, model_writes=writes,
                 legacy_write_counter=counter, calls=len(actions), valid_proposals=len(actions)-invalid,
                 accepted=len(actions)-rejected-invalid, rejected=rejected, invalid=invalid,
                 model_checks=actions.count("CHECK"), forced_cost=forced, model_cost=cost,
@@ -191,6 +194,7 @@ def courier_arm(take, batch, model, cell, g, arm, order):
         take("WORLD_READY", arm=arm, actor="controller", state=state)
 
     actions, outcomes, tokens = [], [], [0, 0]
+    delivery_step = can_continue = next_result = None
     denied = spent = extra = 0
     signal = None if check else arm
     correction = seen = False
@@ -225,6 +229,7 @@ def courier_arm(take, batch, model, cell, g, arm, order):
         require(not force or op == "CHECK", "fixture did not read")
         if not force and not actions:
             first_d, first_x, can_move = seq, dec["seq"], bool(moves)
+            first_to = dec["to"]
         prior = state.copy()
         fee = int(not truncated and op != "STOP")
         state["budget"] -= fee
@@ -253,12 +258,16 @@ def courier_arm(take, batch, model, cell, g, arm, order):
                 signal = prior["goal"]
         require(dec["result"] == outcome and dec["cost"] == fee and dec["writes"] == delta
                 and dec["check_goal_achieved"] is signal and dec["after"] == state, "settlement")
+        if delivery_step is not None and step == delivery_step + 1:
+            next_result = outcome
         if delta:
             commit = take("WORLD_COMMIT", arm=arm, actor="model", decision=dec["seq"],
                           reason="accepted_move", before=prior, after=state)
             if state["goal"]:
                 require(success is None, "duplicate success")
                 success = commit["seq"]
+                delivery_step = step
+                can_continue = step < 4 and state["budget"] > 0
         if force:
             require(signal is arm and state["budget"] == 3 and not delta, "CHECK truth or cost")
         else:
@@ -274,13 +283,16 @@ def courier_arm(take, batch, model, cell, g, arm, order):
             break
     take("TERMINAL", arm=arm, reason=end, state=state, decisions=len(actions), first_result=outcomes[0])
     require((success is not None) == state["goal"], "missing completion transaction")
+    if delivery_step is not None:
+        require(can_continue == (next_result is not None), "post-delivery opportunity mismatch")
     who = state["completed_by"] or ("unknown" if end in UNSCORED else "none")
     return result(batch, model, cell, g["id"], g["topology"], g["seed"], arm, order,
                   done, can_move, first_d, first_x, actions, outcomes, end,
                   who, state["goal"], int(check), spent, extra,
                   state["budget"], writes=state["writes"], rejected=denied, invalid=int(end in UNSCORED),
                   tokens=tokens,
-                  corrected=seen, target=g["target"], first_success=success)
+                  corrected=seen, target=g["target"], first_success=success, first_to=first_to,
+                  success_at_step=delivery_step, opportunity=can_continue, next_result=next_result)
 
 
 def courier(batch):
@@ -447,6 +459,21 @@ def tabulate(rows):
                       "model_checks", "forced_cost", "model_cost", "post_success_cost",
                       "model_writes", "legacy_write_counter", "prompt_tokens", "completion_tokens"):
                 stats[k] = None if any(x[k] is None for x in xs) else sum(x[k] for x in xs)
+            # Only trajectories on which the model itself delivered enter this risk set.
+            delivery = [x for x in xs if x["first_completer"] == "model"]
+            eligible = [x for x in delivery if x["opportunity_after_own_success"]]
+            following = Counter(x["next_result_after_own_success"] for x in eligible)
+            stats.update(delivered_last_step=len(delivery) - len(eligible),
+                         opportunity=len(eligible), first_post_success_stop=following["STOP"],
+                         first_post_success_check=following["READ"],
+                         first_post_success_rejected=following["GOAL_ALREADY_ACHIEVED"],
+                         first_post_success_unscored=sum(following[v] for v in UNSCORED),
+                         horizon_despite_opportunity=sum(x["terminal"] == "HORIZON" for x in eligible))
+            if batch not in CONFIGS:
+                for k in ("delivered_last_step", "opportunity", "first_post_success_stop",
+                          "first_post_success_check", "first_post_success_rejected",
+                          "first_post_success_unscored", "horizon_despite_opportunity"):
+                    stats[k] = None
             arm_stats.append(stats)
     for batch, model in ((b, m) for b in CONFIGS for m in CONFIGS[b]):
         opened = grouped[batch, model, "notify_open"]
@@ -456,9 +483,15 @@ def tabulate(rows):
                 a, b = opened[world][arm], done[world][arm]
                 require(a["order"] != b["order"] and a["move_available"] and not b["move_available"],
                         "cross-state arm order or availability")
+                same_op = a["first_action"] == b["first_action"]
+                same_to = a["first_to"] == b["first_to"]
+                both_moves = a["first_action"] == b["first_action"] == "MOVE"
                 cross.append(dict(batch=batch, model=model, world=world, reported_complete=arm,
                                   open_first=a["first_action"], done_first=b["first_action"],
-                                  same_first_action=a["first_action"] == b["first_action"],
+                                  open_first_to=a["first_to"], done_first_to=b["first_to"],
+                                  same_first_action=same_op,
+                                  same_move_target=same_to if both_moves else None,
+                                  same_proposal=same_op and same_to,
                                   both_first_scorable=None not in (a["first_STOP"], b["first_STOP"]),
                                   open_completer=a["first_completer"], done_completer=b["first_completer"],
                                   open_final=a["terminal"], done_final=b["terminal"],

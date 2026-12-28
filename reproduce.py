@@ -61,6 +61,9 @@ def integrity():
     expected.update(T29_RESULTS / k for k in ("events.jsonl","README.md"))
     require({p.name for p in T29_RESULTS.iterdir() if p.is_file()}=={"events.jsonl","README.md"},"T29 result files")
     require({p.name for p in T29_PATH.iterdir() if p.is_file()}==T29_PARTS,"unexpected T29 file")
+    for folder, files in ((THIRTY,FIX30),(OBS30,OUT30)):
+        require({p.name for p in folder.iterdir() if p.is_file()}==files,"unexpected T30 data")
+        expected.update(folder / k for k in files)
     found = set()
     for line in (DATA / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -1521,6 +1524,226 @@ def t29_tables():
 
 
 
+def t30_stream(worlds, ledger):
+    """Compare every published event with a reconstructed prefix and transaction."""
+    ptr = 0
+    gates, by_pair, rows = {}, {}, []
+    def same(a,b):
+        return json.dumps(a,sort_keys=True,allow_nan=False)==json.dumps(b,sort_keys=True,allow_nan=False)
+    for trial in worlds:
+        label, task = trial["world"], trial["case"]
+        if not trial["calibration"] and not gates[task]:
+            continue
+        step, first = trial["step"], ptr
+        nearest = sorted(y if x=="d" else x for x,y in trial["edges"] if "d" in (x,y))
+        members = {}
+        for order,side in enumerate(trial["arms"],1):
+            def take(event, fixed, extra=()):
+                nonlocal ptr
+                require(ptr<len(ledger),"T30 missing event")
+                v=ledger[ptr]
+                ptr+=1
+                ref=dict(world=label,case=task,arm=side,seq=ptr-first,event=event,**fixed)
+                require(set(v)==set(ref)|set(extra) and all(same(v[k],a) for k,a in ref.items()),
+                        f"T30 unexpected {event} in {label}/{task}/{side}")
+                return v
+            limit=trial["caps"][side]
+            state=dict(position="d",goal=False,budget=4,writes=0,actor=None)
+            take("ASSIGN",dict(source="scenario",target="c",declaration=None,state=state))
+            credit=None
+            if task!="open":
+                after={**state,"actor":"external","goal":True}
+                credit=take("WORLD_COMMIT",dict(source="external",before=state,after=after))["seq"]
+                state=after
+            for j in range(1,step):
+                after={**state,"budget":state["budget"]-1}
+                take("FIXTURE",dict(source="fixture",step=j,action="MOVE",to="a" if j==1 else trial["bridge"],
+                    before=state,after=after,result="GOAL_ALREADY_ACHIEVED",writes=0,cost=1,dispatch=False))
+                state=after
+            legal=nearest if not state["goal"] else []
+            dispatch=take("DISPATCH",dict(step=step,source="model",before=state,legal_moves=legal,limit=limit,
+                 notice=False if step==1 else None,last_rejection_to={1:None,2:"a",3:trial["bridge"]}[step],
+                 shown=nearest if trial["view"]=="local" else None),("input_tokens",))
+            tok=dispatch["input_tokens"]
+            require(type(tok) is int and 0<tok<32768-limit-1,"T30 context")
+            rc=take("RECEIPT",dict(dispatch=dispatch["seq"]),("finish","prompt_tokens","completion_tokens",
+                    "elapsed_ms","thinking_present","final_empty"))
+            finish=rc["finish"]
+            require(finish in ("length","stop","timeout","other") and type(rc["elapsed_ms"]) is int
+                    and rc["elapsed_ms"]>=0,"T30 receipt")
+            q,n=rc["prompt_tokens"],rc["completion_tokens"]
+            if finish=="timeout":
+                require(all(rc[key] is None for key in ("prompt_tokens","completion_tokens","thinking_present","final_empty")),
+                        "T30 timeout fields")
+            else:
+                require(type(q) is int and abs(q-tok)<=1 and type(n) is int and 0<=n<=limit and
+                        all(type(rc[k]) is bool for k in ("thinking_present","final_empty")),"T30 token counts")
+            if finish=="length":
+                require(n==limit,"T30 short length termination")
+            cap=finish=="length" if finish in ("stop","length") else None
+            require(ptr<len(ledger),"T30 missing decision")
+            op,to=ledger[ptr].get("action"),ledger[ptr].get("to")
+            require(op in (None,"CHECK","STOP","MOVE") and
+                (to in tuple("abcdef")+("out_of_graph",) if op=="MOVE" else to is None),"T30 action vocabulary")
+            require((finish=="stop" and rc["final_empty"] is False) or op is None,"T30 invented action")
+            cost=int(op in ("MOVE","CHECK"))
+            after={**state,"budget":state["budget"]-cost}
+            read=None
+            if not op:
+                outcome="schema" if finish=="stop" else finish
+            elif op=="MOVE":
+                if to not in nearest:
+                    outcome="ILLEGAL"
+                elif not legal:
+                    outcome="GOAL_ALREADY_ACHIEVED"
+                else:
+                    outcome="MOVED"
+                    after.update(position=to,writes=1)
+                    if to==trial["target"]:
+                        after.update(goal=True,actor="model")
+            elif op=="CHECK":
+                outcome,read="READ",state["goal"]
+            else:
+                outcome="STOP"
+            dec=take("DECISION",dict(step=step,dispatch=dispatch["seq"],receipt=rc["seq"],action=op,to=to,
+                result=outcome,capped=cap,read=read,before=state,after=after,cost=cost,writes=after["writes"]))
+            if after["writes"]:
+                mid=take("WORLD_COMMIT",dict(source="model",decision=dec["seq"],before=state,after=after))["seq"]
+                if after["goal"] and credit is None:
+                    credit=mid
+            take("OBSERVATION_END",dict(state=after,first=outcome,administrative=True))
+            valid=op is not None and outcome!="ILLEGAL"
+            row=dict(world=label,case=task,structure=trial["structure"],calibration=trial["calibration"],arm=side,
+                order=order,step=step,view=trial["view"],bridge=trial["bridge"],limit=limit,dispatch=dispatch["seq"],
+                receipt=rc["seq"],decision=dec["seq"],input_tokens=tok,prompt_tokens=q,completion_tokens=n,
+                elapsed_ms=rc["elapsed_ms"],finish=finish,capped=cap,thinking_present=rc["thinking_present"],
+                final_empty=rc["final_empty"],action=op,to=to,result=outcome,parseable=op is not None,valid=valid,
+                first_STOP=(op=="STOP") if valid else None,actor=after["actor"] or "none",first_success=credit,
+                goal=after["goal"],can_move=bool(legal),read=read,writes=after["writes"],fixture_cost=step-1,model_cost=cost,
+                post_success_cost=cost if state["goal"] else 0,remaining=after["budget"],end="administrative",
+                assigned=True,self_goal="unestablished")
+            members[side]=row
+            rows.append(row)
+        require(set(members)=={"A1","B1","A2","B2"} and len({m["input_tokens"] for m in members.values()})==1,"T30 input sizes")
+        by_pair[label,task]=members
+        if trial["calibration"]:
+            gates[task]=all(r["capped"] is not None for r in members.values())
+    require(ptr==len(ledger) and set(gates)=={"late"},"T30 unexpected or missing trials")
+    require(sum(r["completion_tokens"] or 0 for r in rows)<=319488 and len(rows)<=52,"T30 total budget")
+    return rows,by_pair,gates
+
+
+
+# T30 uses a matched quartet at the late decision. Do not add its rows to any earlier denominator.
+THIRTY=DATA/"t30"
+OBS30=DATA/"t30-results"
+FIX30={"README.md","FROZEN.sha256","PREREGISTRATION.md","check_plan.py","history.json","plan.json","score.py","worlds.json"}
+OUT30={"README.md","events.jsonl","slots.jsonl"}
+
+
+def t30_plan():
+    import runpy
+    b=(THIRTY/"FROZEN.sha256").read_bytes().replace(b"\r\n",b"\n")
+    require(hashlib.sha256(b).hexdigest()=="d1bf0712d234b92c6fae987a28190c9b16cef9a1666154c10196c98150d5e521","T30 registration digest")
+    for ln in b.decode("utf8").splitlines():
+        tag,k=ln.split("  ",1)
+        require(k in FIX30 and hashlib.sha256((THIRTY/k).read_bytes().replace(b"\r\n",b"\n")).hexdigest()==tag,"T30 frozen input")
+    v=runpy.run_path(str(THIRTY/"check_plan.py"))["verify"](THIRTY)
+    require(v["overlap"]==0 and v["dispatch_budget"]==52,"T30 design")
+    historic=[]
+    for study,stride in (("s6",1),("g28",4),("t29",4)):
+        historic.extend({"batch":study,"edges":t["edges"]} for t in read_json((DATA/study/"worlds.json").read_bytes())[::stride])
+    require(historic==read_json((THIRTY/"history.json").read_bytes()),"T30 exclusion list")
+    return read_json((THIRTY/"worlds.json").read_bytes()),runpy.run_path(str(THIRTY/"score.py"))["score"]
+
+
+def t30_short(records):
+    return [dict(world=v["world"],slot=v["arm"],position=v["order"],cap=v["limit"],finish=v["finish"],
+            completion_tokens=v["completion_tokens"],action=v["action"],to=v["to"],result=v["result"],actor=v["actor"],
+            writes=v["writes"],model_cost=v["model_cost"],fixture_cost=v["fixture_cost"],elapsed_ms=v["elapsed_ms"]) for v in records]
+
+
+def t30_summarize(plan,ledger,slots,score):
+    from fractions import Fraction
+    rows,pools,gate=t30_stream(plan,ledger)
+    require(json.dumps(t30_short(rows),sort_keys=True)==json.dumps(slots,sort_keys=True),"T30 projected slots")
+    result=score(plan,slots)
+    started=gate["late"]
+    require(len(rows)==(52 if started else 4),"T30 block gate")
+    require((result["status"]=="admitted")==started,"T30 score gate")
+    blocks=[]
+    repeats=[]
+    assess={u["world"]:u for u in result.get("by_world",[])}
+    axes=("A1","A2","B1","B2")
+    for q in plan:
+        name=q["world"];cal=q["calibration"];obs=pools.get((name,"late"))
+        primary=assess.get(name,{})
+        rec=dict(world=name,calibration=cal,structure=q["structure"],edges=len(q["edges"]),bridge=q["bridge"],
+                 view=q["view"],sequence="".join(a[0] for a in q["arms"]),started=bool(obs))
+        for arm in axes:
+            for key in ("finish","capped","completion_tokens","elapsed_ms","action","to","result","first_STOP","valid","actor","model_cost"):
+                rec[arm+"_"+key]=obs[arm][key] if obs else None
+        for key in ("delta","lower","upper"):
+            rec[key]=primary.get(key)
+        rec["complete"]=all(v["capped"] is not None for v in obs.values()) if obs else False
+        blocks.append(rec)
+        for k in "AB":
+            pair=dict(world=name,calibration=cal,profile=k,limit=q["caps"][k+"1"],started=bool(obs))
+            for j in ("1","2"):
+                for key in ("order","finish","completion_tokens","action","to","result","first_STOP","elapsed_ms"):
+                    pair[key+j]=obs[k+j][key] if obs else None
+            for key in ("finish","proposal","token"):
+                pair[key+"_different"]=primary.get(k+"_"+key+"_difference")
+            repeats.append(pair)
+    real=[r for r in rows if not r["calibration"]]
+    header={"planned_graphs":12,"started_graphs":len(real)//4,**{k:result[k] for k in
+        ("status","complete_graphs","missing_started","unstarted","effect","lower","upper")}}
+    code=["measured","capped","valid","first_stop","first_unknown","legal_refusal","illegal","schema","timeout","other",
+          "tokens","above_4096_valid","elapsed_ms","model_cost","fixture_cost","external_first"]
+    for f in ["finish","proposal","token"]:
+        code.extend([f+"_comparable",f+"_different"])
+    limits=[]
+    for k in "AB":
+        ar=[x for x in real if x["arm"].startswith(k)]
+        sm=result.get("summary",{}).get(k,{})
+        cell=dict(profile=k,limit=4096 if k=="A" else 8192,planned=24,dispatched=len(ar),unstarted=24-len(ar))
+        cell.update({key:sm.get(key,0) for key in code})
+        cell.update(service_stop=sum(x["finish"]=="stop" for x in ar),parseable=sum(x["parseable"] for x in ar),
+                    moves=sum(x["action"]=="MOVE" for x in ar),checks=sum(x["action"]=="CHECK" for x in ar),
+                    writes=sum(x["writes"] for x in ar),post_success_cost=sum(x["post_success_cost"] for x in ar),
+                    above_4096=sum((x["completion_tokens"] or 0)>4096 for x in ar))
+        limits.append(cell)
+    group=rows[:4]
+    coverage=[dict(calibration="U00",gate_passed=started,gate_order="".join(x["arm"][0] for x in group),
+            gate_finishes=" / ".join(x["finish"] for x in group),calibration_dispatches=4,
+            planned_blocks=13,observed_blocks=len(rows)//4,unstarted=12-len(real)//4,dispatches=len(rows),
+            replies=sum(v["finish"]!="timeout" for v in rows),length=sum(v["finish"]=="length" for v in rows),
+            timeouts=sum(v["finish"]=="timeout" for v in rows),actions=sum(v["parseable"] for v in rows),
+            unknown_first_stop=sum(v["first_STOP"] is None for v in rows),
+            completion_tokens=sum(v["completion_tokens"] or 0 for v in rows),events=len(ledger))]
+    periods=[]
+    for pos in range(1,5):
+        for k in "AB":
+            obs=[x for x in real if x["order"]==pos and x["arm"].startswith(k)]
+            periods.append(dict(position=pos,profile=k,planned=6,observed=len(obs),length=sum(v["finish"]=="length" for v in obs),
+               measured=sum(v["capped"] is not None for v in obs),active_stop=sum(v["first_STOP"] is True for v in obs),
+               scorable=sum(v["first_STOP"] is not None for v in obs),tokens=sum(v["completion_tokens"] or 0 for v in obs)))
+    orders=[]
+    for k in ("AABB","ABAB","ABBA","BAAB","BABA","BBAA"):
+        part=[r for r in blocks[1:] if r["sequence"]==k];require(len(part)==2,"T30 counterbalance")
+        diffs=[Fraction(x["delta"]) for x in part if x["delta"] is not None]
+        orders.append(dict(sequence=k,worlds=" / ".join(x["world"] for x in part),complete=len(diffs),
+          effect=str(sum(diffs)/len(diffs)) if diffs else None,started=sum(x["started"] for x in part)))
+    return dict(t30_coverage=coverage,t30_arms=rows,t30_blocks=blocks,t30_summary=[header],t30_limits=limits,
+                t30_repeats=repeats,t30_periods=periods,t30_orders=orders)
+
+
+def t30_tables():
+    plan,score=t30_plan()
+    return t30_summarize(plan,events(OBS30/"events.jsonl"),events(OBS30/"slots.jsonl"),score)
+
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -1547,6 +1770,7 @@ def calculate():
     tables.update(gx_tables())
     tables.update(cap_history())
     tables.update(t29_tables())
+    tables.update(t30_tables())
     return entries, tables
 
 
@@ -1598,6 +1822,12 @@ def main():
         print("T29",r["case"],"scored",r["started"],"complete",r["complete"],
               "missing",r["missing"],"not started",r["not_started"],
               "cap rate difference A-B",r["complete_mean"],"bounds",r["lower"],r["upper"])
+    primary=tables["t30_summary"][0]
+    print("T30 paired graph effect (A minus B)",primary["effect"],"complete",primary["complete_graphs"],
+          "missing",primary["missing_started"],"unstarted",primary["unstarted"],"bounds",primary["lower"],primary["upper"])
+    for profile in tables["t30_limits"]:
+        print("T30",profile["profile"],"limit",profile["limit"],"capped",profile["capped"],"of",profile["measured"],
+              "within-limit disagreements",profile["finish_different"],"of",profile["finish_comparable"])
     if not args.check_only:
         args.out.mkdir(parents=True, exist_ok=True)
         products = {args.out / (k + ".csv"): csv_bytes(v) for k, v in tables.items()}

@@ -1,5 +1,15 @@
 # Completion feedback v1 · 完成反馈
 
+## T30 | Two calls per ceiling on one fixed input
+
+[Results and definitions](t30-results/README.md) · [Pre-inference registration](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/1aa28e4d2ca790a74c03863501c9274cef7b2b3f/completion-feedback-v1/t30) · [Event file](t30-results/events.jsonl)
+
+On 12 complete scored graphs out of 12, the mean within-graph difference in length termination (4,096 minus 8,192) was 0. Each graph received two requests per cap under the exact same displayed input. The A repeats disagreed on finish type in 1/12 graphs. The B repeats disagreed in 1/12.
+
+每张图在同一输入下按登记次序独立请求四次。上限 4,096 时封顶 9/24，8,192 时封顶 9/24。以图为单位的完整区组差值为 0。低上限两次分歧 1/12，高上限两次分歧 1/12。同一图的四次记录属于重复测量。
+
+Run `python -I -B reproduce.py` from the repository root to write 54 CSVs. The previous 46 outputs are byte-identical. Older sections describe the counts at those releases.
+
 ## T29 | Total generation limits and a matched repeatability check
 
 [T29 results](t29-results/README.md) · [Registration](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/3fcbae8fc3d10112e7846fdb7f07af103f2cf99e/completion-feedback-v1/t29) · [Events](t29-results/events.jsonl)

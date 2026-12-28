@@ -1,5 +1,15 @@
 # Completion feedback v1 · 完成反馈
 
+## T31 | First decisions after refusal disclosure
+
+[T31 results](t31-results/README.md) · [Registration before sampling](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/fcf5d7053589ca015405fbf269872f5d19288b7c/completion-feedback-v1/t31) · [Event replay](t31-results/events.jsonl)
+
+An external actor had already completed the task. On each of 12 graphs, the model received two explicit (E) and two generic (G) refusals in separate calls. We observed STOP on 19/24 E calls and 0/24 G calls. The first decision was unknown on 5 E calls and 15 G calls. The registered graph-weighted difference (E minus G) is bounded by [1/6, 1]. All four decisions were scorable on 1 of 12 graphs. The complete-case mean difference is 1. The lower bound is positive under every assignment of the unknown actions.
+
+任务已由外部完成。夹具两次移动被拒后，模型在每张图上分别收到两次明确理由（E）和两次笼统理由（G），每次最多生成 4,096 个标记。E 主动停止 19/24，未判定 5/24。G 主动停止 0/24，未判定 15/24。对 12 张图等权计算，首个决定为 STOP 的比例差（E 减 G）介于 1/6 和 1 之间。仅 1/12 张图的四个决定均可判，完整图均差为 1。每张图的明确理由均多 5 个输入标记。下界大于零，按登记规则判正。
+
+The explicit observation is five input tokens longer on every graph. Use `python -I -B reproduce.py` from the repository root for 63 tables. Earlier sections give the sizes of earlier releases. All 54 preceding CSVs are unchanged.
+
 ## T30 | Two calls per ceiling on one fixed input
 
 [Results and definitions](t30-results/README.md) · [Pre-inference registration](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/1aa28e4d2ca790a74c03863501c9274cef7b2b3f/completion-feedback-v1/t30) · [Event file](t30-results/events.jsonl)

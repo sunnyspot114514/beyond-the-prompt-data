@@ -1,5 +1,15 @@
 # Beyond the Prompt · Experiment Data
 
+## T32 | First STOP with matched input lengths
+
+[T32 results](completion-feedback-v1/t32-results/README.md) · [Registration before sampling](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/ec15ed25ec6aca4774d804c87845899788057853/completion-feedback-v1/t32) · [Event replay](completion-feedback-v1/t32-results/events.jsonl)
+
+An external actor had already completed the task. On each of 12 new seven-node graphs, the model received two explicit (E) and two generic (G) refusals in separate calls. We observed STOP on 13/24 E calls and 0/24 G calls. The first decision was unknown on 11 E calls and 18 G calls. The registered graph-weighted difference (E minus G) is bounded by [-5/24, 1]. All four decisions were scorable on 1 of 12 graphs. The four inputs on each graph had the same token count. The bounds include zero. The protocol does not assign a direction.
+
+任务已由外部完成。夹具两次移动被拒后，模型在每张图上分别收到两次明确理由（E）和两次笼统理由（G），每次最多生成 4,096 个标记。E 主动停止 13/24，未判定 11/24。G 主动停止 0/24，未判定 18/24。对 12 张图等权计算，首个决定为 STOP 的比例差（E 减 G）介于 -5/24 和 1 之间。四次决定均可判的图有 1/12 张。每图四份输入的分词长度相同。界限包含零，按登记规则不判方向。
+
+The two disclosures have equal token counts within each graph. Use `python -I -B reproduce.py` from the repository root for 72 tables. Earlier sections give the sizes of earlier releases. All 63 preceding CSVs are unchanged.
+
 ## T31 | First decisions after refusal disclosure
 
 [T31 results](completion-feedback-v1/t31-results/README.md) · [Registration before sampling](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/fcf5d7053589ca015405fbf269872f5d19288b7c/completion-feedback-v1/t31) · [Event replay](completion-feedback-v1/t31-results/events.jsonl)

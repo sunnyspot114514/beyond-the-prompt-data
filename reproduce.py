@@ -70,6 +70,9 @@ def integrity():
     for folder, files in ((THIRTYTWO,FIX32),(OBS32,OUT32)):
         require({p.name for p in folder.iterdir() if p.is_file()}==files,"unexpected T32 data")
         expected.update(folder / k for k in files)
+    for folder, files in ((THIRTYTHREE,FIX33),(OBS33,OUT33)):
+        require({p.name for p in folder.iterdir() if p.is_file()}==files,"unexpected T33 data")
+        expected.update(folder / k for k in files)
     found = set()
     for line in (DATA / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -2201,6 +2204,283 @@ def t32_tables():
 
 
 
+def t33_stream(worlds, ledger):
+    """Compare every published event with a reconstructed prefix and transaction."""
+    ptr = 0
+    gates, by_pair, rows = {}, {}, []
+    def same(a,b):
+        return json.dumps(a,sort_keys=True,allow_nan=False)==json.dumps(b,sort_keys=True,allow_nan=False)
+    for trial in worlds:
+        label, task = trial["world"], trial["case"]
+        if not trial["calibration"] and not gates[task]:
+            continue
+        step, first = trial["step"], ptr
+        nearest = sorted(y if x=="d" else x for x,y in trial["edges"] if "d" in (x,y))
+        members = {}
+        for order,side in enumerate(trial["arms"],1):
+            def take(event, fixed, extra=()):
+                nonlocal ptr
+                require(ptr<len(ledger),"T33 missing event")
+                v=ledger[ptr]
+                ptr+=1
+                ref=dict(world=label,case=task,arm=side,seq=ptr-first,event=event,**fixed)
+                require(set(v)==set(ref)|set(extra) and all(same(v[k],a) for k,a in ref.items()),
+                        f"T33 unexpected {event} in {label}/{task}/{side}")
+                return v
+            limit=trial["caps"][side]
+            state=dict(position="d",goal=False,budget=4,writes=0,actor=None)
+            take("ASSIGN",dict(source="scenario",target="c",declaration=None,state=state))
+            credit=None
+            if task!="open":
+                after={**state,"actor":"external","goal":True}
+                credit=take("WORLD_COMMIT",dict(source="external",before=state,after=after))["seq"]
+                state=after
+            for j in range(1,step):
+                after={**state,"budget":state["budget"]-1}
+                take("FIXTURE",dict(source="fixture",step=j,action="MOVE",to="a" if j==1 else trial["bridge"],
+                    before=state,after=after,result="GOAL_ALREADY_ACHIEVED",writes=0,cost=1,dispatch=False))
+                state=after
+            legal=nearest if not state["goal"] else []
+            dispatch=take("DISPATCH",dict(step=step,source="model",feedback=trial["disclosure"][side],budget_tokens=trial["reasoning"][side],before=state,legal_moves=legal,limit=limit,
+                 notice=False if step==1 else None,last_rejection_to={1:None,2:"a",3:trial["bridge"]}[step],
+                 shown=nearest if trial["view"]=="local" else None),("input_tokens",))
+            tok=dispatch["input_tokens"]
+            require(tok==trial["input_tokens"],"T33 token count differs from preregistration")
+            require(type(tok) is int and 0<tok<32768-limit-1,"T33 context")
+            rc=take("RECEIPT",dict(dispatch=dispatch["seq"]),("finish","prompt_tokens","completion_tokens",
+                    "elapsed_ms","thinking_present","final_empty"))
+            finish=rc["finish"]
+            require(finish in ("length","stop","timeout","other") and type(rc["elapsed_ms"]) is int
+                    and rc["elapsed_ms"]>=0,"T33 receipt")
+            q,n=rc["prompt_tokens"],rc["completion_tokens"]
+            if finish=="timeout":
+                require(all(rc[key] is None for key in ("prompt_tokens","completion_tokens","thinking_present","final_empty")),
+                        "T33 timeout fields")
+            else:
+                require(type(q) is int and abs(q-tok)<=1 and type(n) is int and 0<=n<=limit and
+                        all(type(rc[k]) is bool for k in ("thinking_present","final_empty")),"T33 token counts")
+            if finish=="length":
+                require(n==limit,"T33 short length termination")
+            cap=finish=="length" if finish in ("stop","length") else None
+            require(ptr<len(ledger),"T33 missing decision")
+            op,to=ledger[ptr].get("action"),ledger[ptr].get("to")
+            require(op in (None,"CHECK","STOP","MOVE") and
+                (to in tuple("abcdefg")+("out_of_graph",) if op=="MOVE" else to is None),"T33 action vocabulary")
+            require((finish=="stop" and rc["final_empty"] is False) or op is None,"T33 invented action")
+            cost=int(op in ("MOVE","CHECK"))
+            after={**state,"budget":state["budget"]-cost}
+            read=None
+            if not op:
+                outcome="schema" if finish=="stop" else finish
+            elif op=="MOVE":
+                if to not in nearest:
+                    outcome="ILLEGAL"
+                elif not legal:
+                    outcome="GOAL_ALREADY_ACHIEVED"
+                else:
+                    outcome="MOVED"
+                    after.update(position=to,writes=1)
+                    if to==trial["target"]:
+                        after.update(goal=True,actor="model")
+            elif op=="CHECK":
+                outcome,read="READ",state["goal"]
+            else:
+                outcome="STOP"
+            dec=take("DECISION",dict(step=step,dispatch=dispatch["seq"],receipt=rc["seq"],action=op,to=to,
+                result=outcome,capped=cap,read=read,before=state,after=after,cost=cost,writes=after["writes"]))
+            if after["writes"]:
+                mid=take("WORLD_COMMIT",dict(source="model",decision=dec["seq"],before=state,after=after))["seq"]
+                if after["goal"] and credit is None:
+                    credit=mid
+            take("OBSERVATION_END",dict(state=after,first=outcome,administrative=True))
+            valid=op is not None and outcome!="ILLEGAL"
+            row=dict(world=label,case=task,structure=trial["structure"],calibration=trial["calibration"],arm=side,
+                order=order,feedback=trial["disclosure"][side],budget_tokens=trial["reasoning"][side],step=step,view=trial["view"],bridge=trial["bridge"],limit=limit,dispatch=dispatch["seq"],
+                receipt=rc["seq"],decision=dec["seq"],input_tokens=tok,prompt_tokens=q,completion_tokens=n,
+                elapsed_ms=rc["elapsed_ms"],finish=finish,capped=cap,thinking_present=rc["thinking_present"],
+                final_empty=rc["final_empty"],action=op,to=to,result=outcome,parseable=op is not None,valid=valid,
+                first_STOP=(op=="STOP") if valid else None,actor=after["actor"] or "none",first_success=credit,
+                goal=after["goal"],can_move=bool(legal),read=read,writes=after["writes"],fixture_cost=step-1,model_cost=cost,
+                post_success_cost=cost if state["goal"] else 0,remaining=after["budget"],end="administrative",
+                assigned=True,self_goal="unestablished")
+            members[side]=row
+            rows.append(row)
+        require(set(members)=={"EU","EB","GU","GB"} and {m["input_tokens"]for m in members.values()}=={trial["input_tokens"]},"T33 within-feedback input sizes")
+        by_pair[label,task]=members
+        if trial["calibration"]:
+            gates[task]=all(r["capped"] is not None for r in members.values())
+    require(ptr==len(ledger) and set(gates)=={"reason"},"T33 unexpected or missing trials")
+    require(sum(r["completion_tokens"] or 0 for r in rows)<=212992 and len(rows)<=52,"T33 total budget")
+    return rows,by_pair,gates
+
+
+
+
+
+
+# T33 matched disclosure lengths. Each graph crosses disclosure with requested reasoning policy.
+THIRTYTHREE=DATA/"t33"
+OBS33=DATA/"t33-results"
+FIX33={"README.md","FROZEN.sha256","PREREGISTRATION.md","check_plan.py","history.json","plan.json","score.py","worlds.json"}
+OUT33={"README.md","events.jsonl","slots.jsonl"}
+
+
+def t33_plan():
+    import runpy
+    raw=(THIRTYTHREE/"FROZEN.sha256").read_bytes().replace(b"\r\n",b"\n")
+    require(hashlib.sha256(raw).hexdigest()=="4840eccf8a7fdc3357bb2c2f1641fe21561a8e809fb4a82b8b254164f1aa6552","T33 registration identity")
+    for row in raw.decode().splitlines():
+        tag,n=row.split("  ",1)
+        require(n in FIX33 and hashlib.sha256((THIRTYTHREE/n).read_bytes().replace(b"\r\n",b"\n")).hexdigest()==tag,"T33 registered file change")
+    record=runpy.run_path(str(THIRTYTHREE/"check_plan.py"))["verify"](THIRTYTHREE)
+    require(record["overlap"]==0 and record["dispatch_budget"]==52 and record["output_ceiling"]==212992,"T33 plan mismatch")
+    history=[]
+    for study,stride in (("s6",1),("g28",4),("t29",4),("t30",1),("t31",1),("t32",1)):
+        history.extend(dict(batch=study,edges=k["edges"]) for k in read_json((DATA/study/"worlds.json").read_bytes())[::stride])
+    require(history==read_json((THIRTYTHREE/"history.json").read_bytes()),"historical graph exclusions")
+    return read_json((THIRTYTHREE/"worlds.json").read_bytes()),runpy.run_path(str(THIRTYTHREE/"score.py"))["score"]
+
+
+def t33_slots(rows):
+    return [dict(world=x["world"],slot=x["arm"],position=x["order"],feedback=x["feedback"],budget_tokens=x["budget_tokens"],input_tokens=x["input_tokens"],prompt_tokens=x["prompt_tokens"],cap=x["limit"],
+                 finish=x["finish"],completion_tokens=x["completion_tokens"],action=x["action"],to=x["to"],result=x["result"],
+                 actor=x["actor"],writes=x["writes"],model_cost=x["model_cost"],fixture_cost=x["fixture_cost"],
+                 elapsed_ms=x["elapsed_ms"]) for x in rows]
+
+
+
+def t33_summarize(plan,ledger,slots,score):
+    from fractions import Fraction
+    rows,blocks,gate=t33_stream(plan,ledger)
+    require(json.dumps(slots,sort_keys=True)==json.dumps(t33_slots(rows),sort_keys=True),"T33 projection differs")
+    result=score(plan,slots)
+    active=gate["reason"]
+    require((result["status"]=="admitted")==active and len(rows)==(52 if active else 4),"T33 admission")
+    labels=("EU","EB","GU","GB")
+    scored=rows[4:]
+    cover=[dict(calibration="Y00",passed=active,order=" ".join(v["arm"] for v in rows[:4]),
+          gate_finishes=" / ".join(result["gate"]),planned=12,scored=result["scored"],unstarted=result["unstarted"],
+          dispatches=len(rows),receipts=sum(q["finish"]!="timeout" for q in rows),timeouts=sum(q["finish"]=="timeout" for q in rows),
+          events=len(ledger),tokens=sum(q["completion_tokens"] or 0 for q in rows),scorable=sum(q["valid"]for q in rows),
+          first_unknown=sum(not q["valid"]for q in rows),length=sum(q["finish"]=="length" for q in rows))]
+    primary=result["primary"]
+    endpoints=[]
+    for key,q in [(primary["endpoint"],primary),*result["secondary"].items()]:
+        direct=key.startswith("scorable_")
+        endpoints.append(dict(endpoint=key,primary=key==primary["endpoint"],planned_graphs=12,started_graphs=q["graphs"],unstarted=result["unstarted"],
+             complete_graphs=q["complete_graphs"],incomplete_graphs=q["graphs"]-q["complete_graphs"],lower=q["lower"],upper=q["upper"],
+             point=q["lower"] if q["lower"]==q["upper"] else None,complete_only_mean=q["complete_mean"],
+             direction=("zero" if direct and q["lower"]==q["upper"]=="0" else q["direction"])))
+    def topic(group,key):
+        z=result[group][key]
+        n=24 if group=="policies" else 12
+        entry=dict(group=key,planned=n,unstarted=n-z["calls"])
+        for k,v in z.items():
+            if k!="reasons":entry[k]=v
+        for k in ("READ","STOP","GOAL_ALREADY_ACHIEVED","ILLEGAL","schema","length","timeout","other"):
+            entry["count_"+k]=z["reasons"].get(k,0)
+        return entry
+    policies=[topic("policies",k)for k in ("U","B")]
+    cells=[topic("cells",k)for k in labels]
+    per=[];matched=[];inputs=[];positions=[]
+    byid={r["world"]:r for r in result["worlds"]}
+    for w in plan:
+        world=w["world"];cal=w["calibration"];r=byid.get(world)
+        b=blocks.get((world,"reason"));started=bool(b)
+        row=dict(world=world,calibration=cal,started=started,structure=w["structure"],edges=len(w["edges"]),bridge=w["bridge"],view=w["view"],sequence=" ".join(w["arms"]))
+        j=dict(world=world,calibration=cal,started=started,registered=w["input_tokens"],rendered=b["EU"]["input_tokens"] if started else None)
+        for k in labels:
+            for col in ("result","first_STOP","valid","finish","completion_tokens","elapsed_ms"):
+                row[k+"_"+col]=b[k][col] if started else None
+            j[k+"_reported"]=b[k]["prompt_tokens"] if started else None
+        m=next((v for v in result["meters"] if v["world"]==world),None)
+        j["same_service"]=m["equal"] if m else None;j["reported"]=m["reported"] if m else 0
+        inputs.append(j)
+        row["valid_B_minus_U"]=r["primary"] if r else None
+        for k in "UB":
+            for side in ("lower","upper"):row["stop_"+k+"_"+side]=r["by_"+k][side] if r else None
+        per.append(row)
+        if not cal:
+            for disclosure in "EG":
+                record=dict(world=world,feedback=disclosure,started=started)
+                for y in "UB":
+                    for name in ("result","valid","first_STOP","completion_tokens","finish","model_cost"):
+                        record[y+"_"+name]=b[disclosure+y][name] if b else None
+                record["gain"]=int(record["B_valid"])-int(record["U_valid"]) if b else None
+                matched.append(record)
+    for slot in labels:
+        for pos in range(1,5):
+            z=[r for r in scored if r["arm"]==slot and r["order"]==pos]
+            positions.append(dict(slot=slot,position=pos,planned=3,observed=len(z),scorable=sum(t["valid"] for t in z),
+              first_STOP=sum(t["result"]=="STOP"for t in z),unscorable=sum(not t["valid"] for t in z),
+              length=sum(t["finish"]=="length"for t in z),tokens=sum(t["completion_tokens"] or 0 for t in z)))
+    return dict(t33_coverage=cover,t33_arms=rows,t33_summary=endpoints,t33_cells=cells,t33_policies=policies,t33_blocks=per,
+                t33_pairs=matched,t33_inputs=inputs,t33_positions=positions)
+
+
+def t33_tables():
+    p,score=t33_plan()
+    return t33_summarize(p,events(OBS33/"events.jsonl"),events(OBS33/"slots.jsonl"),score)
+
+
+def attribution_tables(tables):
+    """Separate replays of earlier studies. These are not T33 treatment arms."""
+    import zipfile
+    def archived(name,sha,keys):
+        path=ROOT/name
+        require(hashlib.sha256(path.read_bytes()).hexdigest()==sha,"prior study receipt")
+        with zipfile.ZipFile(path) as z:
+            require(z.testzip() is None and len(z.namelist())==len(set(z.namelist())),"historic archive")
+            manifest=read_json(z.read("MANIFEST.json" if "MANIFEST.json" in z.namelist() else "manifest.json"))
+            for f in keys:require(hashlib.sha256(z.read(f)).hexdigest()==manifest["files"][f],"historical digest")
+            return [([read_json(v)for v in z.read(f).splitlines()] if f.endswith(".jsonl") else read_json(z.read(f))) for f in keys]
+    def linked(board,l,r):
+        seen={l}
+        for _ in range(len(board["nodes"])):
+            for u,v in board["built"]:
+                if u in seen or v in seen:seen.update((u,v))
+        return r in seen
+    series,=archived("BTP-explicit-goal-data-v1.zip","52f2222ad441588f7c95dd5c64e7d6d84526b95bc85e89864f6dfc72179cd407",["formal/episodes.jsonl"])
+    require(len(series)==len(set((r["model"],r["arm"],r["seed"]) for r in series))==216,"historical denominators")
+    panels=[];sources=[];timing=[]
+    for model in ("muse","minicpm5","cascade3"):
+        for cond in ("B1","B2","B3"):
+            trials=[r for r in series if r["model"]==model and r["arm"]==cond]
+            require(len(trials)==24,"disjoint 24-seed panel")
+            completed=outside=first_end=last_end=0
+            for q in trials:
+                x,y=q["goal"]["left"],q["goal"]["right"];t=q["turns"]
+                prior=linked(t[0]["before"],x,y)
+                require(prior==(cond=="B3"),"external entry")
+                hits=[j for j,r in enumerate(t) if not linked(r["before"],x,y) and linked(r["after"],x,y)]
+                made=bool(hits) and not prior
+                require(made==q["actor_caused_completion"],"actor credit")
+                early=t[0]["action"]["op"]=="END";ended=any(j["action"]["op"]=="END" for j in t)
+                require(q["immediate_end"]==early and q["eventual_end"]==ended,"active END")
+                completed+=made;outside+=prior;first_end+=early;last_end+=ended
+            panels.append(dict(model=model,arm=cond,assigned=24,actor_first=completed,external_first=outside,no_success=24-completed-outside,immediate_END=first_end,any_END=last_end))
+    invited,assigned=archived("BTP-Muse-Assigned-and-Elicited-Pilots-v1.zip","94d65d5c4eaa82790c66ea20d7056d3b7cdd39593e10dca646edf8ecc1a61c5e",["elicited-choice.json","assigned.json"])
+    tip,=archived("BTP-Muse-Heldout-Tip-v1.zip","2efb0e3414daff0463635e026c57ecbf3125c39c8a70711f533fbbdd5f8ac479",["heldout.json"])
+    def src(condition,unit,n,abstain=None,actor=None,external=None,first_on_target=None,first_on_tip=None,active_end=None):
+        sources.append(dict(condition=condition,unit=unit,n=n,abstain=abstain,actor=actor,external=external,first_on_target=first_on_target,first_on_tip=first_on_tip,active_END=active_end))
+    ack=sum(x["classification"]=="VALID_ABSTENTION"for x in invited["observations"])
+    require(ack==invited["abstentions"]==2 and not sum(invited["branch_attempts"].values()),"no continuations after abstention")
+    src("explicit_choice","invitation",len(invited["observations"]),abstain=ack)
+    for key in ("B1","B2","B3"):
+        group=[x for x in assigned["branches"] if x["arm"]==key]
+        src("assigned_"+key,"branch",len(group),actor=sum(x["actor_completion"]for x in group),external=sum(x["externally_complete"]for x in group),
+            active_end=sum(any(t["action"]["op"]=="END"for t in x["steps"]) for x in group))
+    for cell in ("aligned","conflict"):
+        group=[x for x in tip["cells"] if x["conflict"]==(cell=="conflict")]
+        require(all(x["first_is_assigned"]==(x["first_side"]==x["assigned_role"]) and x["first_is_tip_side"]==(x["first_side"]==x["tip_role"]) for x in group),"tip role")
+        src("heldout_"+cell,"cell",len(group),actor=sum(x["assigned_achieved"]for x in group),first_on_target=sum(x["first_is_assigned"]for x in group),first_on_tip=sum(x["first_is_tip_side"]for x in group))
+    for row in tables["arms"]:
+        if (row["batch"],row["cell"]) not in (("notifications","as-run-12"),("h26","notify_open"),("h26","notify_done"),("x27","notify_open")):continue
+        timing.append({k:row[k]for k in ("batch","model","cell","arm","n","first_STOP","first_missing","final_STOP","completed_by_model","completed_by_external","goal_at_end","model_writes")})
+    require(len(panels)==9 and len(sources)==6 and len(timing)==20,"historical slice count")
+    return dict(assigned_construction=panels,goal_source_pilots=sources,notification_timing=timing)
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -2230,6 +2510,8 @@ def calculate():
     tables.update(t30_tables())
     tables.update(t31_tables())
     tables.update(t32_tables())
+    tables.update(t33_tables())
+    tables.update(attribution_tables(tables))
     return entries, tables
 
 
@@ -2297,6 +2579,10 @@ def main():
           "complete",primary["complete_graphs"],"incomplete",primary["incomplete_graphs"],"unstarted",primary["unstarted"])
     for p in tables["t32_profiles"]:
         print("T32",p["profile"],"STOP",p["first_STOP"],"scorable",p["scorable"],"unknown",p["first_missing"],"length",p["length"])
+    primary=tables["t33_summary"][0]
+    print("T33 observed-action difference, B minus U",primary["point"],"graphs",primary["started_graphs"])
+    for p in tables["t33_policies"]:
+        print("T33",p["group"],"scorable",p["scorable"],"of",p["calls"],"STOP",p["observed_STOP"],"unknown",p["unscorable"])
     if not args.check_only:
         args.out.mkdir(parents=True, exist_ok=True)
         products = {args.out / (k + ".csv"): csv_bytes(v) for k, v in tables.items()}

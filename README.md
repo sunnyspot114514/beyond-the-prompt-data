@@ -1,5 +1,21 @@
 # Beyond the Prompt · Experiment Data
 
+## Beyond the Prompt | Goal source, completion credit and the first decision
+
+[T33 results](completion-feedback-v1/t33-results/README.md) · [Registered design](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/8e90daaddc68a6fd5855d117223baee5ab849bd4/completion-feedback-v1/t33) · [Events](completion-feedback-v1/t33-results/events.jsonl) · [Scoring records](completion-feedback-v1/t33-results/slots.jsonl)
+
+In the earlier H26 open-state comparison, Muse and MiniCPM5 each stopped eventually in all four worlds under both messages. Both delivered in 4/4 truthful-message worlds and 0/4 false-completion worlds. The first decision and first successful actor distinguish these paths. This small contrast does not generalize to all settings.
+
+最终停止不能单独回答谁完成了任务。此前 H26 的未完成通知层中，Muse 与 MiniCPM5 各自的两臂最终停止均为 4/4，但误报已完成时送达 0/4，如实报告时送达 4/4。六节点扩展中 Muse 的误报臂仍有 12/12 送达。各批分开报告。
+
+### T33 | Scorability under two reasoning allocations
+
+With a total generation cap of 4,096, Cascade-3 produced scorable first actions in 24/24 calls under a requested 3,072-token reasoning limit (B) and 7/24 calls under the default (U). The registered graph-weighted difference, B minus U, was 17/24 (+70.8 percentage points).
+
+在 12 张七节点图上，固定总生成上限 4,096。请求独立思考上限 3,072 时，24 次中有 24 次动作可判。默认档 24 次中有 7 次可判。按图等权的可判率差为 17/24（+70.8 个百分点）。
+
+A scorable action can be a STOP, a CHECK or a move proposal. Unknown first decisions stay unknown. Run `python -I -B reproduce.py --out regenerated` in the repository root to rebuild 84 CSVs. All 72 preceding tables remain byte-identical. Earlier sections describe their original releases.
+
 ## T32 | First STOP with matched input lengths
 
 [T32 results](completion-feedback-v1/t32-results/README.md) · [Registration before sampling](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/ec15ed25ec6aca4774d804c87845899788057853/completion-feedback-v1/t32) · [Event replay](completion-feedback-v1/t32-results/events.jsonl)

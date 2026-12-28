@@ -1,5 +1,15 @@
 # Completion feedback v1 · 完成反馈
 
+## T29 | Total generation limits and a matched repeatability check
+
+[T29 results](t29-results/README.md) · [Registration](https://github.com/sunnyspot114514/beyond-the-prompt-data/tree/3fcbae8fc3d10112e7846fdb7f07af103f2cf99e/completion-feedback-v1/t29) · [Events](t29-results/events.jsonl)
+
+T29 tests one decision by Cascade-3 with thinking enabled, with a fixed input and two service-side ceilings. The primary late contrast is the fraction of length endings at 4,096 minus that at 8,192. There are 12 complete primary pairs out of 12 planned. The paired estimate is 1/12 and the bounds under missing finishes are [1/12, 1/12]. In the sole discordant primary pair (T12), the higher-limit arm emitted STOP after 829 generated tokens. That response was shorter than the lower ceiling. It does not show that extra space was necessary for the answer. In the separate same-limit condition, 4 of 12 pairs with two measured finishes had different termination categories.
+
+T29 的主要比较固定外部先完成和两次夹具拒绝后的第 3 步。配对内仅调整请求的总生成上限。12 个计划结构中完整可判 12 对，仅 4096 封顶 1 对，仅 8192 封顶 0 对，双封顶 3 对，均未封顶 8 对，未决 0 对，未启动 0 对。可判配对差值为 1/12。同上限组另报，不能由此推断单次回答在另一额度下的必然走向。 主比较唯一分歧出现在 T12，高上限臂在生成 829 个 token 后即 STOP，没有用到超过 4096 的空间。
+
+Run `python -I -B reproduce.py` from the repository root to reproduce 46 tables. The 38 earlier outputs are unchanged. Each earlier section gives the count at the time of that release.
+
 ## G28X | Qwen4, Inkling-2 and the Cascade-3 cap audit
 
 [Results and definitions](g28x/README.md) · [Frozen before the first new request](g28x/PREREGISTRATION.md)

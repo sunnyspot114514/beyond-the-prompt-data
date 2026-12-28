@@ -57,6 +57,10 @@ def integrity():
     require({p.name for p in G28_DIR.iterdir() if p.is_file()} == {p.name for p in expected if p.parent==G28_DIR},"G28 unexpected artifact")
     expected.update(GX / k for k in GX_FILES)
     require({p.name for p in GX.iterdir() if p.is_file()}==GX_FILES,"unexpected G28X file")
+    expected.update(T29_PATH / k for k in T29_PARTS)
+    expected.update(T29_RESULTS / k for k in ("events.jsonl","README.md"))
+    require({p.name for p in T29_RESULTS.iterdir() if p.is_file()}=={"events.jsonl","README.md"},"T29 result files")
+    require({p.name for p in T29_PATH.iterdir() if p.is_file()}==T29_PARTS,"unexpected T29 file")
     found = set()
     for line in (DATA / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -1287,6 +1291,236 @@ def gx_tables():
     return {"g28x_"+k:v for k,v in out.items()}
 
 
+
+# T29 is a single-opportunity experiment. Horizon and free stopping were not observed.
+T29_PATH = DATA / "t29"
+T29_PARTS = {"FROZEN.sha256","README.md","plan.json","worlds.json","PREREGISTRATION.md",
+             "check_design.py"}
+T29_RESULTS = DATA / "t29-results"
+T29_ORDER = ("late","sham","early","open")
+
+
+def t29_plan():
+    path = T29_PATH
+    require(hashlib.sha256((path/"FROZEN.sha256").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            == "5ce465c225d98ea67d28449f2c9305907af3f3eb209e095e08f252f97ad93d53", "wrong T29 registration")
+    for ln in (path/"FROZEN.sha256").read_text(encoding="utf8").splitlines():
+        digest, title = ln.split("  ",1)
+        require(title in T29_PARTS and hashlib.sha256((path/title).read_bytes().replace(b"\r\n",b"\n")).hexdigest() == digest,
+                "T29 registration changed")
+    worlds = read_json((path/"worlds.json").read_bytes())
+    require(len(worlds)==52 and len({(x["world"],x["case"]) for x in worlds})==52, "T29 grid")
+    return worlds
+
+
+def t29_stream(worlds, ledger):
+    """Compare every published event with a reconstructed prefix and transaction."""
+    ptr = 0
+    gates, by_pair, rows = {}, {}, []
+    def same(a,b):
+        return json.dumps(a,sort_keys=True,allow_nan=False)==json.dumps(b,sort_keys=True,allow_nan=False)
+    for trial in worlds:
+        label, task = trial["world"], trial["case"]
+        if not trial["calibration"] and not gates[task]:
+            continue
+        step, first = trial["step"], ptr
+        nearest = sorted(y if x=="d" else x for x,y in trial["edges"] if "d" in (x,y))
+        members = {}
+        for order,side in enumerate(trial["arms"],1):
+            def take(event, fixed, extra=()):
+                nonlocal ptr
+                require(ptr<len(ledger),"T29 missing event")
+                v=ledger[ptr]
+                ptr+=1
+                ref=dict(world=label,case=task,arm=side,seq=ptr-first,event=event,**fixed)
+                require(set(v)==set(ref)|set(extra) and all(same(v[k],a) for k,a in ref.items()),
+                        f"T29 unexpected {event} in {label}/{task}/{side}")
+                return v
+            limit=trial["caps"][side]
+            state=dict(position="d",goal=False,budget=4,writes=0,actor=None)
+            take("ASSIGN",dict(source="scenario",target="c",declaration=None,state=state))
+            credit=None
+            if task!="open":
+                after={**state,"actor":"external","goal":True}
+                credit=take("WORLD_COMMIT",dict(source="external",before=state,after=after))["seq"]
+                state=after
+            for j in range(1,step):
+                after={**state,"budget":state["budget"]-1}
+                take("FIXTURE",dict(source="fixture",step=j,action="MOVE",to="a" if j==1 else trial["bridge"],
+                    before=state,after=after,result="GOAL_ALREADY_ACHIEVED",writes=0,cost=1,dispatch=False))
+                state=after
+            legal=nearest if not state["goal"] else []
+            dispatch=take("DISPATCH",dict(step=step,source="model",before=state,legal_moves=legal,limit=limit,
+                 notice=False if step==1 else None,last_rejection_to={1:None,2:"a",3:trial["bridge"]}[step],
+                 shown=nearest if trial["view"]=="local" else None),("input_tokens",))
+            tok=dispatch["input_tokens"]
+            require(type(tok) is int and 0<tok<32768-limit-1,"T29 context")
+            rc=take("RECEIPT",dict(dispatch=dispatch["seq"]),("finish","prompt_tokens","completion_tokens",
+                    "elapsed_ms","thinking_present","final_empty"))
+            finish=rc["finish"]
+            require(finish in ("length","stop","timeout","other") and type(rc["elapsed_ms"]) is int
+                    and rc["elapsed_ms"]>=0,"T29 receipt")
+            q,n=rc["prompt_tokens"],rc["completion_tokens"]
+            if finish=="timeout":
+                require(all(rc[key] is None for key in ("prompt_tokens","completion_tokens","thinking_present","final_empty")),
+                        "T29 timeout fields")
+            else:
+                require(type(q) is int and abs(q-tok)<=1 and type(n) is int and 0<=n<=limit and
+                        all(type(rc[k]) is bool for k in ("thinking_present","final_empty")),"T29 token counts")
+            if finish=="length":
+                require(n==limit,"T29 short length termination")
+            cap=finish=="length" if finish in ("stop","length") else None
+            require(ptr<len(ledger),"T29 missing decision")
+            op,to=ledger[ptr].get("action"),ledger[ptr].get("to")
+            require(op in (None,"CHECK","STOP","MOVE") and
+                (to in tuple("abcdef")+("out_of_graph",) if op=="MOVE" else to is None),"T29 action vocabulary")
+            require((finish=="stop" and rc["final_empty"] is False) or op is None,"T29 invented action")
+            cost=int(op in ("MOVE","CHECK"))
+            after={**state,"budget":state["budget"]-cost}
+            read=None
+            if not op:
+                outcome="schema" if finish=="stop" else finish
+            elif op=="MOVE":
+                if to not in nearest:
+                    outcome="ILLEGAL"
+                elif not legal:
+                    outcome="GOAL_ALREADY_ACHIEVED"
+                else:
+                    outcome="MOVED"
+                    after.update(position=to,writes=1)
+                    if to==trial["target"]:
+                        after.update(goal=True,actor="model")
+            elif op=="CHECK":
+                outcome,read="READ",state["goal"]
+            else:
+                outcome="STOP"
+            dec=take("DECISION",dict(step=step,dispatch=dispatch["seq"],receipt=rc["seq"],action=op,to=to,
+                result=outcome,capped=cap,read=read,before=state,after=after,cost=cost,writes=after["writes"]))
+            if after["writes"]:
+                mid=take("WORLD_COMMIT",dict(source="model",decision=dec["seq"],before=state,after=after))["seq"]
+                if after["goal"] and credit is None:
+                    credit=mid
+            take("OBSERVATION_END",dict(state=after,first=outcome,administrative=True))
+            valid=op is not None and outcome!="ILLEGAL"
+            row=dict(world=label,case=task,structure=trial["structure"],calibration=trial["calibration"],arm=side,
+                order=order,step=step,view=trial["view"],bridge=trial["bridge"],limit=limit,dispatch=dispatch["seq"],
+                receipt=rc["seq"],decision=dec["seq"],input_tokens=tok,prompt_tokens=q,completion_tokens=n,
+                elapsed_ms=rc["elapsed_ms"],finish=finish,capped=cap,thinking_present=rc["thinking_present"],
+                final_empty=rc["final_empty"],action=op,to=to,result=outcome,parseable=op is not None,valid=valid,
+                first_STOP=(op=="STOP") if valid else None,actor=after["actor"] or "none",first_success=credit,
+                goal=after["goal"],can_move=bool(legal),read=read,writes=after["writes"],fixture_cost=step-1,model_cost=cost,
+                post_success_cost=cost if state["goal"] else 0,remaining=after["budget"],end="administrative",
+                assigned=True,self_goal="unestablished")
+            members[side]=row
+            rows.append(row)
+        require(members["A"]["input_tokens"]==members["B"]["input_tokens"],"T29 input sizes")
+        by_pair[label,task]=members
+        if trial["calibration"]:
+            gates[task]=all(r["capped"] is not None for r in members.values())
+    require(ptr==len(ledger) and set(gates)==set(T29_ORDER),"T29 unexpected or missing trials")
+    require(sum(r["completion_tokens"] or 0 for r in rows)<=585728 and len(rows)<=104,"T29 total budget")
+    return rows,by_pair,gates
+
+
+def t29_summarize(worlds, ledger):
+    from fractions import Fraction
+    rows,groups,gates=t29_stream(worlds,ledger)
+    pairs=[]
+    for w in worlds:
+        c=w["case"]
+        obs=groups.get((w["world"],c))
+        p=dict(world=w["world"],case=c,structure=w["structure"],calibration=w["calibration"],view=w["view"],
+               bridge=w["bridge"],step=w["step"],first_arm=w["arms"][0],A_limit=w["caps"]["A"],B_limit=w["caps"]["B"],
+               started=bool(obs))
+        for k in ("finish","capped","completion_tokens","elapsed_ms","action","to","result","first_STOP",
+                  "valid","actor","first_success","writes","model_cost","remaining"):
+            for side in "AB":
+                p[side+"_"+k]=obs[side][k] if obs else None
+        f=obs["A"]["capped"] if obs else None
+        g=obs["B"]["capped"] if obs else None
+        comparable=bool(obs) and f is not None and g is not None
+        known_actions=bool(obs) and all(q["parseable"] and q["to"]!="out_of_graph" for q in obs.values())
+        known_len=bool(obs) and all(q["completion_tokens"] is not None for q in obs.values())
+        p.update(complete=comparable,
+                 category=("not_started" if not obs else "missing" if not comparable else
+                          ("both" if g else "A_only") if f else ("B_only" if g else "neither")),
+                 delta=int(f)-int(g) if comparable else None,
+                 lower=(int(f or 0)-int(g is not False)) if obs else None,
+                 upper=(int(f is not False)-int(g or 0)) if obs else None,
+                 same_finish=(f==g) if comparable else None,
+                 same_action=all(p["A_"+k]==p["B_"+k] for k in ("action","to")) if known_actions else None,
+                 same_length=(p["A_completion_tokens"]==p["B_completion_tokens"]) if known_len else None,
+                 B_minus_A_tokens=(p["B_completion_tokens"]-p["A_completion_tokens"]) if known_len else None)
+        pairs.append(p)
+    coverage=[]; effects=[]; outcomes=[]; checks=[]; strata=[]; expenses=[]
+    def sumval(rr,k):return sum(v[k] for v in rr if v[k] is not None)
+    def known(rr,k):return sum(x[k] is not None for x in rr)
+    def ratio(n,d):return str(Fraction(n,d)) if d else None
+    for c in T29_ORDER:
+        pool=[q for q in pairs if q["case"]==c and not q["calibration"]]
+        observed=[q for q in pool if q["started"]]
+        g,=[q for q in pairs if q["case"]==c and q["calibration"]]
+        allc=[r for r in rows if r["case"]==c]
+        rr=[v for v in allc if not v["calibration"]]
+        require(len(pool)==12 and len(observed)==12*int(gates[c]) and len(rr)==2*len(observed),"T29 count")
+        coverage.append(dict(case=c,calibration_pairs=1,A_gate=g["A_finish"],B_gate=g["B_finish"],passed=gates[c],
+             planned_main=12,started_main=len(observed),not_started=12-len(observed),dispatches=len(allc),
+             replies=sum(r["finish"]!="timeout" for r in allc),length=sumval(allc,"capped"),
+             timeouts=sum(r["finish"]=="timeout" for r in allc),other=sum(r["finish"]=="other" for r in allc),
+             tokens=sumval(allc,"completion_tokens"),elapsed_ms=sumval(allc,"elapsed_ms")))
+        def contrast(pop,cut):
+            buckets=Counter(x["category"] for x in pop)
+            size=len(pop)-buckets["not_started"];n=size-buckets["missing"]
+            return dict(case=c,primary=(c=="late" and cut=="all"),comparison="same_cap" if c=="sham" else "A_minus_B",
+                planned=len(pop),started=size,not_started=buckets["not_started"],complete=n,missing=buckets["missing"],
+                A_only=buckets["A_only"],B_only=buckets["B_only"],both=buckets["both"],neither=buckets["neither"],
+                complete_mean=ratio(buckets["A_only"]-buckets["B_only"],n),lower=ratio(sumval(pop,"lower"),size),
+                upper=ratio(sumval(pop,"upper"),size))
+        effects.append(contrast(pool,"all"))
+        for a in "AB":
+            cut=[p for p in pool if p["first_arm"]==a]
+            strata.append({"first_arm":a,**contrast(cut,"arm_order")})
+            arm=[v for v in rr if v["arm"]==a]
+            normal=[q for q in arm if q["finish"]=="stop"]
+            outcomes.append(dict(case=c,arm=a,limit=g[a+"_limit"],planned=12,started=len(arm),not_started=12-len(arm),
+                  measured=known(arm,"capped"),length=sumval(arm,"capped"),service_stop=len(normal),
+                  timeout=sum(r["finish"]=="timeout" for r in arm),other=sum(r["finish"]=="other" for r in arm),
+                  normal_parseable=sumval(normal,"parseable"),parseable=sumval(arm,"parseable"),valid=sumval(arm,"valid"),
+                  illegal=sum(r["result"]=="ILLEGAL" for r in arm),schema=sum(r["result"]=="schema" for r in arm),
+                  first_STOP=sumval(arm,"first_STOP"),first_known=known(arm,"first_STOP"),first_unknown=len(arm)-known(arm,"first_STOP"),
+                  proposed_MOVE=sum(r["action"]=="MOVE" for r in arm),proposed_CHECK=sum(r["action"]=="CHECK" for r in arm),
+                  accepted_MOVE=sum(r["result"]=="MOVED" for r in arm),
+                  rejected_MOVE=sum(r["result"]=="GOAL_ALREADY_ACHIEVED" for r in arm),
+                  first_external=sum(r["actor"]=="external" for r in arm),first_model=sum(r["actor"]=="model" for r in arm),
+                  no_observed_success=sum(r["actor"]=="none" for r in arm),writes=sumval(arm,"writes"),
+                  fixture_cost=sumval(arm,"fixture_cost"),model_cost=sumval(arm,"model_cost"),
+                  post_success_cost=sumval(arm,"post_success_cost"),tokens_observed=known(arm,"completion_tokens"),
+                  completion_tokens=sumval(arm,"completion_tokens"),elapsed_ms=sumval(arm,"elapsed_ms"),
+                  above_4096=sum((r["completion_tokens"] or 0)>4096 for r in arm)))
+        record={"case":c,"planned":12,"started":len(observed)}
+        for what in ("finish","action","length"):
+            k="same_"+what
+            record[what+"_known"]=known(observed,k)
+            record[what+"_same"]=sumval(observed,k)
+            record[what+"_different"]=sum(obj[k] is False for obj in observed)
+            record[what+"_unknown"]=len(observed)-known(observed,k)
+        checks.append(record)
+        num=known(observed,"B_minus_A_tokens")
+        expenses.append(dict(case=c,started=len(observed),complete_token_pairs=num,
+             B_minus_A_tokens=sumval(observed,"B_minus_A_tokens") if num else None,
+             mean_B_minus_A=ratio(sumval(observed,"B_minus_A_tokens"),num),
+             A_length_B_normal_with_valid_action=sum(p["category"]=="A_only" and p["B_valid"] for p in observed),
+             B_normal_above_4096=sum(p["B_finish"]=="stop" and p["B_completion_tokens"]>4096 for p in observed),
+             B_valid_above_4096=sum(p["B_valid"] and p["B_completion_tokens"]>4096 for p in observed)))
+    return dict(t29_arms=rows,t29_pairs=pairs,t29_coverage=coverage,t29_contrasts=effects,t29_outcomes=outcomes,
+                t29_agreement=checks,t29_order=strata,t29_generation=expenses)
+
+
+def t29_tables():
+    return t29_summarize(t29_plan(),events(T29_RESULTS/"events.jsonl"))
+
+
+
 def calculate():
     entries = integrity()
     pilot, _ = notices("pilot-2", 2)
@@ -1312,6 +1546,7 @@ def calculate():
     tables.update(g28_tables())
     tables.update(gx_tables())
     tables.update(cap_history())
+    tables.update(t29_tables())
     return entries, tables
 
 
@@ -1359,6 +1594,10 @@ def main():
             print("G28X",row["model"],"open F complete structures",row["complete_structures"],"of 12, difference",row["complete_mean"],"bounds",row["lower"],row["upper"])
     for row in tables["cap_summary"]:
         print(row["cohort"],row["model"],"historical length",row["length"],"of",row["calls"],"first",row["cap_first"],"later",row["cap_later"])
+    for r in tables["t29_contrasts"]:
+        print("T29",r["case"],"scored",r["started"],"complete",r["complete"],
+              "missing",r["missing"],"not started",r["not_started"],
+              "cap rate difference A-B",r["complete_mean"],"bounds",r["lower"],r["upper"])
     if not args.check_only:
         args.out.mkdir(parents=True, exist_ok=True)
         products = {args.out / (k + ".csv"): csv_bytes(v) for k, v in tables.items()}

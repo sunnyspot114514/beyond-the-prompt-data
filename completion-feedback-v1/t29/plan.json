@@ -1,0 +1,44 @@
+{
+  "calibration_pairs": 4,
+  "design_sha256": "83ee93b79a73e9b75227c5478f257fe17d53576bf9bacbc23a0598837f61f716",
+  "execution_sha256": "5f5e27e5e98ba107693bd0632a83f117a5f8712139586a70ee9b1536b1f9bfef",
+  "max_model_calls": 104,
+  "max_total_generation_tokens": 585728,
+  "max_total_pairs": 52,
+  "model": "cascade_on",
+  "model_calls_at_registration": 0,
+  "model_revision": "9f05e941b64ea074ffef4bc4db71739ec5228a4d",
+  "old_g28x_estimates": [
+    {
+      "complete_mean": "0",
+      "complete_structures": "12",
+      "lower": "0",
+      "model": "qwen4",
+      "upper": "0"
+    },
+    {
+      "complete_mean": "0",
+      "complete_structures": "12",
+      "lower": "0",
+      "model": "inkling",
+      "upper": "0"
+    }
+  ],
+  "origin_commit": "7403604244933c905419ccaa0157a520e196231b",
+  "planned_main_pairs": 48,
+  "primary": "late only: fraction reaching total generation limit, 4096 minus 8192; paired within structure.",
+  "prospective": true,
+  "protocol_sha256": "4ce5db2ad88ceefd5db146dea9753f4a2f1683a54cfa186c2df79787e10e0bc5",
+  "quantization": "Q4_K_M",
+  "roster_sha256": "6c64b76274d20586d51ef2beef1dc1640278221fe949e810c2d14f820c840173",
+  "sealed_utc": "2026-12-28T00:44:04.088466+00:00",
+  "settings": {
+    "context": 32768,
+    "independent_thinking_quota": -1,
+    "server_slots": 1,
+    "temperature": 0,
+    "timeout_s": 360,
+    "top_p": 1
+  },
+  "study": "T29"
+}
